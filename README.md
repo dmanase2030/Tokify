@@ -2,7 +2,7 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 1**, built by Dieu.
+request. Version **1.0.0 beta 2**, built by Dieu.
 
 The menu matches the approved mockup in `docs/mockup.html` — dark green-black,
 mint accent, scalloped icon badges, 2-column section cards, seal toggles,
@@ -31,7 +31,7 @@ the same version. Replay it anytime from the BETA pill or About > What's new
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.1.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.2.ipa` as the build artifact.
 
 ### Locally
 
@@ -39,7 +39,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.1.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.2.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
@@ -49,46 +49,65 @@ Sign and install the built IPA with Feather, SideStore, or AltStore, the
 same way as any sideloaded app. On a jailbroken phone, install the `.deb`
 from `make package` instead.
 
-## Beta 1: what is wired, what is stored-only
+## Beta 2: what is wired, what is stored-only
 
-Honest list. The full menu, settings persistence, accent system, search,
-pickers, preview, What's New, and export/import/share codes are built and
-work inside the menu. TikTok-internal features are **stored-only** in beta 1:
-their toggles save, but the hooks land after the relevant TikTok classes are
-inspected on a real device, so nothing is faked as working.
+Honest list. Beta 2 wires the TikTok-internal features through defensive
+runtime discovery (`tweak/Sources/TKFeatures.m`): guarded swizzles and
+hierarchy scans that silently no-op when a class, label, or view is
+absent, so a TikTok update can disable a feature but never crash the app.
+Nothing below was compile- or device-verified before this release — the
+first real test is the Codemagic build on Dieu's phone, and anything that
+does not fire there gets fixed from what the device shows.
 
-**Wired in beta 1**
+**Wired in beta 2** (on top of everything from beta 1: menu, What's New,
+export/import, app lock, privacy cover, sleep timer)
 
-- Floating draggable button (long-press hides until next launch), full mod
-  menu matching the mockup, search across all rows, picker sheets
-- Accent colours + saturation, applied live to the menu and preview
-- What's New per-version sheet, replayable from BETA pill and About
-- Export settings JSON, TOKIFY- share codes, import from file or code, reset
-- Zero gravity card fall with Reset gravity
-- App lock (Face ID / passcode via LocalAuthentication)
-- Hide in app switcher and streamer-mode privacy cover on resign-active
-- Sleep timer, haptic feedback, reduce motion, bigger tap targets,
-  font family/size in the menu, clean-mode button hiding
+- Playback: speed (0.5x-2x, kept across videos), loop, hold for 2x,
+  start muted, double-tap side seek (+/-10s, TikTok's like still fires),
+  right-edge volume slide
+- Auto-scroll to the next video when one ends; accent progress bar with
+  scrubbing on every video
+- Feed: hide Shop tab (removed and restored cleanly), hide LIVE (model
+  filter + top-bar entry), hide suggested-account cards, translucent
+  comments, comment text size, default tab (Following / For You /
+  Profile), disable pull-to-refresh
+- Hide interface: right rail, caption, top tabs, button opacity, clean
+  mode on two-finger long-press (also hides the floating button)
+- Confirm like / follow / share (button taps; double-tap like is not
+  intercepted), copy description by long-pressing a caption, open links
+  in Safari when the in-app browser's URL is discoverable
+- Exact counts: raw counts learned from feed models, labels rewritten
+  only when the abbreviated text maps to exactly one raw value
+- Appearance in the real feed: rail buttons in accent, tab bar
+  background in accent, caption size
+- Avatar shape (circle / squircle / hexagon / rounded square), outline,
+  accent story ring, save profile picture by long-press (only where
+  TikTok already declares photo-add permission)
+- My name colour and Tokify badge on the username in the feed
+  (gradient renders as the accent colour for now)
+- Font family (system / rounded / mono / serif), text size, bold
+  captions — TikTok's labels only, never the Tokify menu
+- Creator: hashtag sets and caption templates on the keyboard bar of
+  caption editors (preset sets, editable after insertion)
+- Like animation (cookie / burst / stars), button bounce, haptics off,
+  reduce motion, ProMotion 120Hz display-link request, high contrast
+  text over video, streamer mode also hides the username
 
-**Stored-only in beta 1** (toggle saves; hook pending on-device inspection)
+**Still stored-only in beta 2** (toggle saves; reason named)
 
-- Features: auto-scroll, progress bar, confirm like/follow, copy description,
-  open links in Safari, default tab, disable pull-to-refresh, exact counts,
-  show upload date (exact counts and upload date already show in the
-  Appearance preview)
-- Appearance in the real feed: colours in accent, backgrounds in accent,
-  capsule tabs, new tab bar, adaptive interface, caption size, button opacity
-- Playback: speed, loop, hold for 2x, start muted, seek/volume gestures
-- Feed: hide LIVE, hide Shop, hide suggested accounts, keyword filter,
-  translucent comments, comment text size
-- Avatar shape/outline/ring colour/save profile picture in the real feed
-  (shape and outline already show in the preview)
-- Confirm share, like animation, motion blur, ProMotion 120Hz
-- My name colour/gradient/badge in the real feed (already in the preview)
-- Creator: hashtag sets, caption templates, draft notes, upload reminder
-- App icon style/shape, hide tabs/rail/caption in the real feed
-- Button bounce, follow animation, list stagger
-- Captions always on, high contrast text
+- Show upload date: the date is in the model, but mapping it to the
+  on-screen username reliably needs on-device inspection
+- Keyword filter: no word-list editor in the menu yet, so there is
+  nothing to filter with
+- Capsule feed tabs, new tab bar, adaptive interface: layout work that
+  needs the real tab bar in hand
+- Motion blur, follow animation, list stagger: need TikTok's own
+  animation hooks
+- Draft notes, upload reminder: no safe access to TikTok's drafts yet
+- App icon style/shape: iOS only allows alternate icons the app bundle
+  already ships, and the shape cannot change
+- Captions always on: TikTok's caption toggle is internal; guessing at
+  it could turn captions off instead
 
 ## Out of scope, on purpose
 

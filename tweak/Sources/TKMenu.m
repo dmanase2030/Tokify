@@ -308,7 +308,7 @@ static UIView *TKLogoTile(CGFloat size) {
   userRow.spacing = 7;
   userRow.alignment = UIStackViewAlignmentCenter;
   NSDictionary *capSizes = @{@"Small": @12.5, @"Default": @14, @"Large": @16, @"Extra large": @18};
-  UILabel *cap = TKLabel(@"beta 1 is here. accent colours, clean mode, and exact like counts #tokify #fyp",
+  UILabel *cap = TKLabel(@"beta 2 is here. the tweaks are live in the real feed now #tokify #fyp",
                          [capSizes[[s stringForKey:@"appearance.captionSize"]] doubleValue] ?: 14,
                          [s boolForKey:@"font.boldCaptions"] ? UIFontWeightBold : UIFontWeightRegular,
                          UIColor.whiteColor);
@@ -710,7 +710,9 @@ static UIView *TKLogoTile(CGFloat size) {
   titles.axis = UILayoutConstraintAxisVertical;
   titles.spacing = 2;
   UIButton *beta = [UIButton buttonWithType:UIButtonTypeCustom];
-  [beta setTitle:@"BETA 1" forState:UIControlStateNormal];
+  [beta setTitle:[NSString stringWithFormat:@"BETA %@",
+      [TKVersion componentsSeparatedByString:@"."].lastObject]
+        forState:UIControlStateNormal];
   beta.titleLabel.font = TKFont(11, UIFontWeightHeavy);
   [beta setTitleColor:TKAccent() forState:UIControlStateNormal];
   beta.backgroundColor = [TKAccent() colorWithAlphaComponent:0.1];
@@ -753,7 +755,8 @@ static UIView *TKLogoTile(CGFloat size) {
     row.alignment = UIStackViewAlignmentFill;
     [self.stack addArrangedSubview:row];
   }
-  UILabel *foot = TKLabel(@"Tokify 1.0.0 · beta 1\nbuilt by Dieu", 11.5, UIFontWeightRegular, TKFaint());
+  UILabel *foot = TKLabel([NSString stringWithFormat:@"Tokify %@\nbuilt by Dieu",
+      TKSettings.versionLabel], 11.5, UIFontWeightRegular, TKFaint());
   foot.textAlignment = NSTextAlignmentCenter;
   [self.stack addArrangedSubview:foot];
 
@@ -1307,7 +1310,7 @@ static UIView *TKLogoTile(CGFloat size) {
     NSMutableArray *texts = [NSMutableArray arrayWithObject:
         TKLabel(option, 15.5, UIFontWeightBold, TKText())];
     if ([option isEqualToString:row[@"default"]])
-      [texts addObject:TKLabel(@"beta 1 default", 12.5, UIFontWeightRegular, TKMuted())];
+      [texts addObject:TKLabel(@"default", 12.5, UIFontWeightRegular, TKMuted())];
     UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:texts];
     text.axis = UILayoutConstraintAxisVertical;
     text.spacing = 1;
@@ -1386,7 +1389,7 @@ static UIView *TKLogoTile(CGFloat size) {
     TKSheetViewController *sheet = [TKSheetViewController new];
     [sheet loadViewIfNeeded];
     [sheet addTitle:@"Reset Tokify?"
-           subtitle:@"Every toggle, accent and picker goes back to beta 1 defaults. "
+           subtitle:@"Every toggle, accent and picker goes back to the defaults. "
                     "Export first if you want this setup back."];
     UIButton *reset = [sheet bigButton:@"Reset everything" style:2];
     [reset addTarget:self action:@selector(resetConfirmed) forControlEvents:UIControlEventTouchUpInside];
