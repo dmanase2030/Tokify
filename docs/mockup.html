@@ -695,8 +695,16 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.8';
+var VERSION = '1.0.0-beta.9';
 var CHANGELOG = {
+  '1.0.0-beta.9': [
+    {icon:'shield', title:'Crash isolation',
+     description:'If a tweak ever crashes the app, Tokify turns just that one off next launch and tells you. The rest keep working.'},
+    {icon:'bolt', title:'Toggles that stick',
+     description:'Settings apply once, after you close the menu, instead of fighting TikTok while it is open. Presets apply in one pass.'},
+    {icon:'stethoscope', title:'Diagnostics, deeper',
+     description:'Last applied tweak, auto-disabled tweaks, and per-group fired counts in About > Diagnostics.'},
+  ],
   '1.0.0-beta.8': [
     {icon:'sidebar.left', title:'Tokify in the side drawer',
      description:'The profile side menu gets a Tokify row under Settings and privacy. The Settings card and floating button still work too.'},
