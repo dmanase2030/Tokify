@@ -24,6 +24,9 @@
 - Settings persist in NSUserDefaults under `tokify.*` keys
   (`tokify.<section>.<row>`, `tokify.accent`, `tokify.saturation`,
   `tokify.whatsNew.seen`).
-- Build: Codemagic workflow "Tokify IPA" (group `tokify`, env `IPA_URL`
-  supplied by Dieu, optional `BUNDLE_ID`), or `make build` /
-  `make package` locally. Static checks are not a compile; say so.
+- Build: CircleCI like Flytify (trigger pipeline on main with `ipa_url`
+  parameter, optional `bundle_id`; IPA in `build-ipa` Artifacts as
+  `tokify-ipa/`; checks job runs on every push), Codemagic workflow
+  "Tokify IPA" (group `tokify`, env `IPA_URL` supplied by Dieu, optional
+  `BUNDLE_ID`), or `make build` / `make package` locally. Static checks
+  are not a compile; say so.

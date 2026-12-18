@@ -22,7 +22,27 @@ the same version. Replay it anytime from the BETA pill or About > What's new
 
 ## Build
 
-### Codemagic (the normal route)
+### CircleCI (like Flytify)
+
+Every push runs the Linux `checks` job. To build an IPA, trigger a
+pipeline with your decrypted TikTok IPA link, the same way Flytify does:
+
+1. CircleCI > Tokify > **Trigger Pipeline** > branch **main**.
+2. Add parameter **`ipa_url`** (string): a direct link to a decrypted
+   TikTok IPA you supply. It is never printed in the log. (Optional:
+   **`bundle_id`**, baked in as the app's bundle id — leave it out to
+   keep TikTok's.)
+3. The `ipa` workflow runs checks, then `build-ipa` on a Mac
+   (`m4pro.medium`, Xcode 27.3 — Mac jobs use CircleCI credits): Theos,
+   tools, fetch + validate the IPA, `gmake release`, inject.
+4. Download **`tokify-1.0.0-beta.5.ipa`** from the `build-ipa` job's
+   **Artifacts** tab (under `tokify-ipa/`). Rename `.zip` to `.ipa` if
+   your browser did that.
+
+No GitHub release is published (Tokify has no release script yet), and
+no `GITHUB_TOKEN` is needed for this build.
+
+### Codemagic
 
 1. In Codemagic, create an environment variable group named **`tokify`**.
 2. In that group, add **`IPA_URL`**: a direct link to a decrypted TikTok IPA

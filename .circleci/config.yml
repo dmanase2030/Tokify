@@ -1,21 +1,32 @@
-# Tokify starter CI.
+# Tokify CI, modelled on Flytify's CircleCI setup.
 #
-# Tokify is an iOS Theos tweak: the real build needs Theos + an iPhoneOS SDK
-# (macOS) and a decrypted TikTok IPA, so it runs in Codemagic, not here.
-# This pipeline runs the checks that genuinely work on Linux and catches the
-# breakage that used to slip through: shell script syntax, version drift
-# between version.txt / TKVersion / CHANGELOG, a malformed tweak plist, and
-# unbalanced braces in the sources. There is no test suite yet, so there is
-# no test step (and no .circleci/test-suites.yml) for now.
+# Two workflows:
+#   main  every push: Linux checks (shell syntax, version drift between
+#         version.txt / TKVersion / CHANGELOG, tweak plist, balanced
+#         braces). No test suite yet, so no test step.
+#   ipa   when triggered with the ipa_url pipeline parameter: checks, then
+#         build-ipa on a Mac (Theos + decrypted TikTok IPA -> injected
+#         tokify-<version>.ipa in the job's Artifacts, as tokify-ipa/).
+#         Mac jobs use CircleCI credits.
+#
+# To build an IPA: CircleCI > Tokify > Trigger Pipeline > branch main >
+# add parameter ipa_url (string) = direct link to your decrypted TikTok
+# IPA. Optional bundle_id parameter bakes in your certificate's App ID.
+# The link is never echoed (set +x). Codemagic ("Tokify IPA" workflow,
+# IPA_URL env var) remains the other build route; see README.
+# No GitHub release/deploy step here (unlike Flytify): Tokify has no
+# ci-release script yet, so the artifact is the deliverable.
 version: 2.1
 
-# Accepted so triggering with an IPA link does not error, but unused here:
-# CircleCI runs Linux checks only. The IPA build (which reads IPA_URL as an
-# environment variable) runs in Codemagic, workflow "Tokify IPA".
 parameters:
   ipa_url:
     type: string
     default: ""
+  bundle_id:
+    type: string
+    default: ""
+  # Aliases accepted so triggering with these spellings does not error;
+  # ipa_url is the name to use (same as Flytify).
   IPA_URL:
     type: string
     default: ""
@@ -84,7 +95,93 @@ jobs:
             print(f"Tokify {version}: version, plist and source checks passed")
             PY
 
+  build-ipa:
+    macos:
+      xcode: "27.3"
+    resource_class: m4pro.medium
+    environment:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - checkout
+      - run:
+          name: Check ipa_url is set
+          command: |
+            set +x
+            IPA_URL="${IPA_URL:-$IPA_URL_ALIAS}"
+            IPA_URL="${IPA_URL:-$IPA_URL_ALIAS2}"
+            [ -n "$IPA_URL" ] || { echo "ipa_url is empty" >&2; exit 1; }
+          environment:
+            IPA_URL: << pipeline.parameters.ipa_url >>
+            IPA_URL_ALIAS: << pipeline.parameters.IPA_URL >>
+            IPA_URL_ALIAS2: << pipeline.parameters.Ipa_url >>
+      - run:
+          name: Theos checkout
+          command: |
+            git clone --depth 1 --recursive --shallow-submodules https://github.com/theos/theos.git theos
+            echo 'export THEOS="$HOME/project/theos"' >> "$BASH_ENV"
+      - run:
+          name: Install tools
+          command: |
+            brew install make dpkg ldid
+            python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
+            USER_BIN="$(python3 -m site --user-base)/bin"
+            printf 'export PATH="%s:$PATH"\n' "$USER_BIN" >> "$BASH_ENV"
+      - run:
+          name: Download IPA
+          command: |
+            set +x
+            IPA_URL="${IPA_URL:-$IPA_URL_ALIAS}"
+            IPA_URL="${IPA_URL:-$IPA_URL_ALIAS2}"
+            chmod +x scripts/fetch-ipa.sh
+            ./scripts/fetch-ipa.sh "$IPA_URL" ipa/tiktok.ipa
+          environment:
+            IPA_URL: << pipeline.parameters.ipa_url >>
+            IPA_URL_ALIAS: << pipeline.parameters.IPA_URL >>
+            IPA_URL_ALIAS2: << pipeline.parameters.Ipa_url >>
+      - run:
+          name: Make scripts executable
+          command: chmod +x scripts/*.sh 2>/dev/null || true
+      - run:
+          name: gmake release
+          command: |
+            case "${BUNDLE_ID:-}" in
+              "") ;;
+              *[!A-Za-z0-9.-]*) echo "bundle_id is not a bundle id" >&2; exit 1 ;;
+              *) echo "Building with bundle id $BUNDLE_ID"; export BUNDLE_ID ;;
+            esac
+            GO_EASY_ON_ME=1 gmake release
+          environment:
+            BUNDLE_ID: << pipeline.parameters.bundle_id >>
+      - run:
+          name: Collect IPA
+          command: |
+            ls out/*.ipa
+            mkdir -p artifacts
+            cp out/*.ipa artifacts/
+      - store_artifacts:
+          path: artifacts
+          destination: tokify-ipa
+
 workflows:
   main:
+    when:
+      and:
+        - equal: ["", << pipeline.parameters.ipa_url >>]
+        - equal: ["", << pipeline.parameters.IPA_URL >>]
+        - equal: ["", << pipeline.parameters.Ipa_url >>]
     jobs:
       - checks
+  ipa:
+    when:
+      or:
+        - not:
+            equal: ["", << pipeline.parameters.ipa_url >>]
+        - not:
+            equal: ["", << pipeline.parameters.IPA_URL >>]
+        - not:
+            equal: ["", << pipeline.parameters.Ipa_url >>]
+    jobs:
+      - checks
+      - build-ipa:
+          requires: [checks]
