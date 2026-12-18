@@ -4,6 +4,35 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.11
+
+- **Tweaks work in TikTok, not just the menu** — Dieu: "the tweaks
+  don't work they only work in the menu". Root causes: hierarchy
+  apply was one-shot (new feed cells after scrolling were unstyled),
+  detection relied on guessed TikTok class-name fragments, and tab
+  features assumed a `UITabBarController` TikTok may not use. Beta 11
+  adds label+geometry detection (right rail Like/Comment/Share, top
+  Following/For You, bottom-left caption labels, bottom tab row
+  incl. custom tab bar with Hide Shop + restyle), re-apply on cell
+  appearance and feed scroll settle, runtime discovery of feed
+  `setAwemeList:` classes and AVPlayer subclasses, and wider
+  comment/suggested fragments.
+- **Apply can no longer sit blocked** — menu close always applies and
+  finishes staging; a 15s watchdog completes stages; screenshot mode
+  started from the menu and menu-present failures no longer leave
+  apply deferred forever; `tkCloseMenu` declared in `TKMenu.h`.
+- **Accent colour back** — presets no longer overwrite accent/
+  saturation (Minimal set white, washing beta 10 monochrome);
+  one-time repair restores the theme accent if white was stored and
+  Mono is not selected; invalid hex falls back to Mint, not black.
+- **Menu header** — BETA pill clear of the close chevron, version
+  stat fits ("b11"), quick chips in a 2x2 grid, search placeholder
+  readable.
+- **Diagnostics** — "Apply blocked by", accent/theme, last-apply
+  detection counts (rail/caption/top tabs/tab items/Shop hidden),
+  and per-hook installed/skipped list.
+- Static-checked only until Dieu's device test.
+
 ## 1.0.0-beta.10
 
 - **Settings, redone** — every menu surface rebuilt at Dieu's request

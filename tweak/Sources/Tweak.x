@@ -79,7 +79,10 @@ static void TKPresentMenu(void) {
     NSLog(@"[Tokify] present menu failed: %@ %@", e.name, e.reason);
     TKMenuWindow.hidden = YES;
     TKMenuWindow = nil;
+    // Never leave apply deferred with no menu on screen (beta 11).
+    TKFeaturesMenuClosed();
   }
+  if (!TKMenuWindow) TKFeaturesMenuClosed();
 }
 static void TKPresentMenuLocked(void) {
   TKFeaturesMenuOpened(); // clears first-launch-of-update pause
@@ -292,9 +295,17 @@ static void TKAuthenticateIfNeeded(void) {
   // where UIApplication and window assumptions break.
   NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: @"";
   NSString *exe = NSProcessInfo.processInfo.processName ?: @"";
+  NSString *bundlePath = NSBundle.mainBundle.bundlePath ?: @"";
+  // Exact IDs, plus signer-altered/regional variants (beta 11: the
+  // exact allowlist silently killed the whole tweak if ESign changed
+  // the bundle ID). Extensions still excluded by path + name.
   BOOL mainApp = [bundleID isEqualToString:@"com.zhiliaoapp.musically"] ||
-                 [bundleID isEqualToString:@"com.ss.iphone.ugc.Ame"];
-  if (!mainApp || [exe containsString:@"Extension"] ||
+                 [bundleID isEqualToString:@"com.ss.iphone.ugc.Ame"] ||
+                 [bundleID containsString:@"musically"] ||
+                 [bundleID containsString:@"ugc.Ame"] ||
+                 [exe isEqualToString:@"TikTok"];
+  if (!mainApp || [bundlePath containsString:@".appex"] ||
+      [exe containsString:@"Extension"] ||
       [exe containsString:@"Widget"]) {
     NSLog(@"[Tokify] skipping non-main process %@ (%@)", exe, bundleID);
     return;
@@ -320,6 +331,10 @@ static void TKAuthenticateIfNeeded(void) {
       if (TKScreenshotModeOn && TKMenuWindow) {
         TKMenuWindow.hidden = YES;
         TKMenuWindow = nil;
+        // Beta 11: this close path bypassed tkCloseMenu, leaving
+        // TKMenuPresented stuck YES and every apply deferred forever
+        // (screenshot hide itself never applied).
+        TKFeaturesMenuClosed();
       }
       TKRefreshButtonVisibility();
     }];
@@ -339,6 +354,8 @@ static void TKAuthenticateIfNeeded(void) {
       TKButtonAutoHidden = NO;
       TKRefreshButtonVisibility();
       TKScheduleAutoHide();
+      if (TKFloatingButton)
+        TKFloatingButton.backgroundColor = TKSettings.shared.accentColor;
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification

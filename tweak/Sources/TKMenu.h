@@ -11,6 +11,9 @@ NS_ASSUME_NONNULL_BEGIN
 // dismissed yet (tokify.whatsNew.seen). Safe to call on every launch.
 + (void)presentWhatsNewIfNeededFrom:(UIViewController *)presenter;
 + (void)presentWhatsNewFrom:(UIViewController *)presenter;
+// Close the menu window and run deferred feature apply. Implemented in
+// Tweak.x (owns the window); declared here so the contract is visible.
+- (void)tkCloseMenu;
 @end
 
 NS_ASSUME_NONNULL_END

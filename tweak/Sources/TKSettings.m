@@ -1,7 +1,12 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.10";
+NSString *const TKVersion = @"1.0.0-beta.11";
+
+@interface TKSettings ()
++ (NSDictionary *)themePacks;
++ (NSString *)normalizedHex:(NSString *)hex;
+@end
 
 @implementation TKSettings {
   NSInteger _batchDepth;
@@ -33,6 +38,16 @@ NSString *const TKVersion = @"1.0.0-beta.10";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.11": @[
+      @{@"icon": @"bolt", @"title": @"Tweaks work in TikTok now",
+        @"description": @"Hide rail, caption, tabs and Shop, tab bar style, accent colours and comments now re-apply as you scroll and when new videos load, not just once."},
+      @{@"icon": @"paintpalette", @"title": @"Your colour is back",
+        @"description": @"Presets no longer wash your accent to white. If Minimal had done that, beta 11 restores your theme colour once. Mono stays mono."},
+      @{@"icon": @"stethoscope", @"title": @"Diagnostics tells the truth",
+        @"description": @"About > Diagnostics now says exactly what is blocking apply, which hooks installed, and whether rail, caption, top tabs and tab bar were found."},
+      @{@"icon": @"rectangle.3.group", @"title": @"Menu header fixed",
+        @"description": @"BETA pill clear of the close button, version fits, quick chips wrap in a grid, and search text is readable."},
+    ],
     @"1.0.0-beta.10": @[
       @{@"icon": @"slider.horizontal.3", @"title": @"Settings, redone",
         @"description": @"Every menu screen rebuilt: sticky search, a Done button that is always there, and plainer words on all 111 settings."},
@@ -173,7 +188,33 @@ NSString *const TKVersion = @"1.0.0-beta.10";
 }
 
 - (NSString *)accentHex {
-  return [self.defaults stringForKey:@"tokify.accent"] ?: @"#8fe3a8";
+  NSString *stored = [self.defaults stringForKey:@"tokify.accent"];
+  NSString *clean = [TKSettings normalizedHex:stored];
+  if (!clean) return @"#8fe3a8"; // never black/white from a bad value
+  // Beta 11 one-time repair: the Minimal preset used to overwrite the
+  // accent with white (#f4f6f4), washing the whole menu monochrome
+  // even on the Mint theme (Dieu's beta 10 screenshot: Appearance
+  // 0 of 5 on, white badges/logo/Done). Unless the Mono pack is
+  // actually selected, restore the theme pack's accent once. A white
+  // accent picked again after this repair is kept.
+  if ([clean isEqualToString:@"#f4f6f4"] &&
+      ![self.defaults boolForKey:@"tokify.beta11.accentRepair"]) {
+    [self.defaults setBool:YES forKey:@"tokify.beta11.accentRepair"];
+    NSString *packName = [self stringForKey:@"appearance.themePack"];
+    if (![packName isEqualToString:@"Mono"]) {
+      NSDictionary *pack = TKSettings.themePacks[packName] ?:
+          TKSettings.themePacks[@"Mint"];
+      NSString *restored = pack[@"accent"] ?: @"#8fe3a8";
+      [self.defaults setObject:restored forKey:@"tokify.accent"];
+      [self.defaults setObject:pack[@"accentName"] ?: @"Mint"
+                        forKey:@"tokify.accentName"];
+      if (self.saturation == 70) self.saturation = 100;
+      [self.defaults synchronize];
+      NSLog(@"[Tokify] beta11 accent repair: white -> %@", restored);
+      return restored;
+    }
+  }
+  return clean;
 }
 - (void)setAccentHex:(NSString *)accentHex {
   [self.defaults setObject:accentHex forKey:@"tokify.accent"];
@@ -199,7 +240,14 @@ NSString *const TKVersion = @"1.0.0-beta.10";
 }
 + (UIColor *)colorFromHex:(NSString *)hex {
   unsigned value = 0;
-  NSString *clean = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
+  NSString *clean = [[hex ?: @""
+      stringByReplacingOccurrencesOfString:@"#" withString:@""] lowercaseString];
+  // Invalid/empty hex used to scan as 0 = black. Fall back to Mint.
+  NSCharacterSet *hexDigits = [NSCharacterSet
+      characterSetWithCharactersInString:@"0123456789abcdef"];
+  if (clean.length != 6 ||
+      [clean rangeOfCharacterFromSet:hexDigits.invertedSet].location != NSNotFound)
+    clean = @"8fe3a8";
   [[NSScanner scannerWithString:clean] scanHexInt:&value];
   return [UIColor colorWithRed:((value >> 16) & 0xFF) / 255.0
                          green:((value >> 8) & 0xFF) / 255.0
@@ -327,12 +375,13 @@ NSString *const TKVersion = @"1.0.0-beta.10";
 
 
 // ---------------------------------------------------------------- presets
-// One-tap bundles. Only existing keys, only the keys named; banned
+// One-tap bundles. Only existing keys, only the keys named. Beta 11:
+// presets never touch accent/saturation — Minimal washing the accent
+// to white is what made the beta 10 menu monochrome. Banned
 // features do not exist in Tokify, so no preset can enable one.
 + (NSDictionary *)presetBundles {
   return @{
     @"cleanFeed": @{
-      @"accent": @"#8fe3a8", @"accentName": @"Mint", @"saturation": @100,
       @"toggles": @{
         @"feed.hideShop": @YES, @"feed.hideLive": @YES,
         @"feed.hideSuggested": @YES, @"hide.hideTabs": @YES,
@@ -346,7 +395,6 @@ NSString *const TKVersion = @"1.0.0-beta.10";
       @"values": @{@"appearance.buttonOpacity": @"80%"},
     },
     @"creator": @{
-      @"accent": @"#ff5c8a", @"accentName": @"Pink", @"saturation": @110,
       @"toggles": @{
         @"creator.draftNotes": @YES, @"creator.uploadReminder": @YES,
         @"features.exactCounts": @YES, @"features.showDate": @YES,
@@ -358,7 +406,6 @@ NSString *const TKVersion = @"1.0.0-beta.10";
                    @"creator.captionTemplates": @"6 templates"},
     },
     @"minimal": @{
-      @"accent": @"#f4f6f4", @"accentName": @"White", @"saturation": @70,
       @"toggles": @{
         @"hide.hideRail": @YES, @"hide.hideCaption": @YES,
         @"hide.hideTabs": @YES, @"appearance.capsuleTabs": @NO,
@@ -372,7 +419,6 @@ NSString *const TKVersion = @"1.0.0-beta.10";
                    @"fun.likeAnim": @"Classic"},
     },
     @"maxFun": @{
-      @"accent": @"#b388ff", @"accentName": @"Purple", @"saturation": @160,
       @"toggles": @{
         @"fun.zeroGravity": @YES, @"fun.motionBlur": @YES,
         @"fun.promotion": @YES, @"animations.listStagger": @YES,
@@ -582,7 +628,7 @@ NSString *const TKVersion = @"1.0.0-beta.10";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @10,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @([[TKVersion componentsSeparatedByString:@"."].lastObject integerValue]),
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
            @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",
