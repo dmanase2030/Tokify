@@ -30,6 +30,30 @@ extern NSString *const TKVersion;
 - (NSInteger)totalOn;
 - (NSInteger)changedCount;
 
+// Presets: one-tap bundles of existing settings + accent. Applying one
+// only sets the keys it names; export/reset already make it reversible.
+// Returns YES when appearance keys changed (menu shows the restart banner).
+- (BOOL)applyPreset:(NSString *)name; // cleanFeed/creator/minimal/maxFun
+- (void)saveCustomPreset;
+- (BOOL)hasCustomPreset;
+- (BOOL)applyCustomPreset;
+
+// Watch stats: local-only counters (tokify.stats.*). Nothing leaves the
+// phone; they are not in export/share codes.
+- (NSDictionary *)watchStats; // videos,totalSeconds,likes,longestSeconds
+- (void)recordVideoSeen:(NSString *)videoID;
+- (void)recordLike;
+- (void)statsSessionStarted;
+- (void)statsSessionEnded;
+- (void)resetStats;
+
+// Bookmarks: saved video links + author/caption/note (tokify.bookmarks).
+// Links only; included in export/import.
+- (NSArray<NSDictionary *> *)bookmarks;
+- (void)addBookmark:(NSDictionary *)bookmark;
+- (void)removeBookmarkAtIndex:(NSUInteger)index;
+- (void)clearBookmarks;
+
 - (NSDictionary *)exportPayload;
 - (BOOL)importPayload:(NSDictionary *)payload;
 - (NSString *)shareCode;

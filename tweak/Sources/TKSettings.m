@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.3";
+NSString *const TKVersion = @"1.0.0-beta.4";
 
 @implementation TKSettings
 
@@ -16,6 +16,16 @@ NSString *const TKVersion = @"1.0.0-beta.3";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.4": @[
+      @{@"icon": @"slider.horizontal.3", @"title": @"Presets",
+        @"description": @"Clean Feed, Creator, Minimal and Max Fun in one tap — plus your own saved preset."},
+      @{@"icon": @"hand.tap", @"title": @"Open it your way",
+        @"description": @"Shake, two-finger tap or long-press the profile tab. The button can auto-hide to the edge."},
+      @{@"icon": @"bookmark", @"title": @"Bookmarks and watch stats",
+        @"description": @"Save video links with the bookmark chip, and see your numbers — on this phone only."},
+      @{@"icon": @"camera", @"title": @"Screenshot mode",
+        @"description": @"Four-finger tap hides everything for a clean shot. Comment highlights, profile grid and seek amount join too."},
+    ],
     @"1.0.0-beta.3": @[
       @{@"icon": @"line.3.horizontal.decrease.circle", @"title": @"Every toggle works now",
         @"description": @"Upload dates by the username, your own keyword filter, capsule tabs and the floating tab bar."},
@@ -158,6 +168,211 @@ NSString *const TKVersion = @"1.0.0-beta.3";
   return n;
 }
 
+
+// ---------------------------------------------------------------- presets
+// One-tap bundles. Only existing keys, only the keys named; banned
+// features do not exist in Tokify, so no preset can enable one.
++ (NSDictionary *)presetBundles {
+  return @{
+    @"cleanFeed": @{
+      @"accent": @"#8fe3a8", @"accentName": @"Mint", @"saturation": @100,
+      @"toggles": @{
+        @"feed.hideShop": @YES, @"feed.hideLive": @YES,
+        @"feed.hideSuggested": @YES, @"hide.hideTabs": @YES,
+        @"hide.hideRail": @NO, @"hide.hideCaption": @NO,
+        @"appearance.capsuleTabs": @YES, @"appearance.newTabBar": @YES,
+        @"appearance.adaptive": @NO, @"feed.translucentComments": @YES,
+        @"features.exactCounts": @YES, @"features.showDate": @YES,
+        @"features.autoScroll": @YES, @"features.progressBar": @YES,
+        @"features.confirmLike": @YES, @"fun.motionBlur": @NO,
+      },
+      @"values": @{@"appearance.buttonOpacity": @"80%"},
+    },
+    @"creator": @{
+      @"accent": @"#ff5c8a", @"accentName": @"Pink", @"saturation": @110,
+      @"toggles": @{
+        @"creator.draftNotes": @YES, @"creator.uploadReminder": @YES,
+        @"features.exactCounts": @YES, @"features.showDate": @YES,
+        @"features.copyDesc": @YES, @"features.progressBar": @YES,
+        @"playback.seekGestures": @YES, @"myname.nameBadge": @YES,
+        @"myname.gradientName": @YES, @"feed.hideShop": @YES,
+      },
+      @"values": @{@"creator.hashtagSets": @"8 sets",
+                   @"creator.captionTemplates": @"6 templates"},
+    },
+    @"minimal": @{
+      @"accent": @"#f4f6f4", @"accentName": @"White", @"saturation": @70,
+      @"toggles": @{
+        @"hide.hideRail": @YES, @"hide.hideCaption": @YES,
+        @"hide.hideTabs": @YES, @"appearance.capsuleTabs": @NO,
+        @"appearance.newTabBar": @NO, @"appearance.coloursAccent": @NO,
+        @"appearance.bgAccent": @NO, @"features.progressBar": @NO,
+        @"features.autoScroll": @NO, @"fun.motionBlur": @NO,
+        @"animations.listStagger": @NO, @"feed.hideShop": @YES,
+      },
+      @"values": @{@"appearance.buttonOpacity": @"60%",
+                   @"appearance.captionSize": @"Small",
+                   @"fun.likeAnim": @"Classic"},
+    },
+    @"maxFun": @{
+      @"accent": @"#b388ff", @"accentName": @"Purple", @"saturation": @160,
+      @"toggles": @{
+        @"fun.zeroGravity": @YES, @"fun.motionBlur": @YES,
+        @"fun.promotion": @YES, @"animations.listStagger": @YES,
+        @"animations.followAnim": @YES, @"animations.buttonBounce": @YES,
+        @"animations.haptics": @YES, @"myname.gradientName": @YES,
+        @"myname.nameBadge": @YES, @"appearance.adaptive": @YES,
+        @"appearance.capsuleTabs": @YES, @"appearance.newTabBar": @YES,
+        @"features.progressBar": @YES, @"features.autoScroll": @YES,
+      },
+      @"values": @{@"fun.likeAnim": @"Burst", @"avatar.shape": @"Hexagon"},
+    },
+  };
+}
+
+- (BOOL)applyPreset:(NSString *)name {
+  NSDictionary *bundle = TKSettings.presetBundles[name];
+  if (![bundle isKindOfClass:NSDictionary.class]) return NO;
+  NSString *oldAccent = self.accentHex;
+  double oldSaturation = self.saturation;
+  NSMutableDictionary *oldAppearance = [NSMutableDictionary dictionary];
+  for (NSDictionary *section in TKData.sections) {
+    if (![section[@"id"] isEqualToString:@"appearance"]) continue;
+    for (NSDictionary *row in section[@"rows"]) {
+      NSString *key = [@"appearance." stringByAppendingString:row[@"key"]];
+      oldAppearance[key] = [row[@"type"] isEqualToString:@"t"]
+          ? @([self boolForKey:key]) : [self stringForKey:key];
+    }
+  }
+  NSDictionary *toggles = bundle[@"toggles"];
+  for (NSString *key in toggles)
+    if ([toggles[key] isKindOfClass:NSNumber.class])
+      [self setBool:[toggles[key] boolValue] forKey:key];
+  NSDictionary *values = bundle[@"values"];
+  for (NSString *key in values)
+    if ([values[key] isKindOfClass:NSString.class])
+      [self setString:values[key] forKey:key];
+  if ([bundle[@"accent"] isKindOfClass:NSString.class])
+    self.accentHex = bundle[@"accent"];
+  if ([bundle[@"accentName"] isKindOfClass:NSString.class])
+    self.accentName = bundle[@"accentName"];
+  if ([bundle[@"saturation"] isKindOfClass:NSNumber.class])
+    self.saturation = [bundle[@"saturation"] doubleValue];
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
+  if (![oldAccent isEqualToString:self.accentHex] ||
+      oldSaturation != self.saturation) return YES;
+  for (NSString *key in oldAppearance) {
+    id now = [oldAppearance[key] isKindOfClass:NSNumber.class]
+        ? @([self boolForKey:key]) : [self stringForKey:key];
+    if (![now isEqual:oldAppearance[key]]) return YES;
+  }
+  return NO;
+}
+- (void)saveCustomPreset {
+  [self.defaults setObject:self.exportPayload forKey:@"tokify.preset.custom"];
+}
+- (BOOL)hasCustomPreset {
+  return [[self.defaults objectForKey:@"tokify.preset.custom"]
+      isKindOfClass:NSDictionary.class];
+}
+- (BOOL)applyCustomPreset {
+  id payload = [self.defaults objectForKey:@"tokify.preset.custom"];
+  if (![payload isKindOfClass:NSDictionary.class]) return NO;
+  NSString *oldAccent = self.accentHex;
+  BOOL ok = [self importPayload:payload];
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
+  return ok && ![oldAccent isEqualToString:self.accentHex];
+}
+
+// ------------------------------------------------------------ watch stats
+// Local-only. Seen IDs are capped so the list cannot grow forever.
+- (NSDictionary *)watchStats {
+  double total = [self.defaults doubleForKey:@"tokify.stats.totalSeconds"];
+  double longest = [self.defaults doubleForKey:@"tokify.stats.longestSeconds"];
+  double start = [self.defaults doubleForKey:@"tokify.stats.sessionStart"];
+  if (start > 0) {
+    double current = MAX(0, NSDate.date.timeIntervalSince1970 - start);
+    total += current;
+    longest = MAX(longest, current);
+  }
+  return @{
+    @"videos": @([self.defaults integerForKey:@"tokify.stats.videos"]),
+    @"totalSeconds": @(total),
+    @"likes": @([self.defaults integerForKey:@"tokify.stats.likes"]),
+    @"longestSeconds": @(longest),
+  };
+}
+- (void)recordVideoSeen:(NSString *)videoID {
+  if (!videoID.length) return;
+  NSMutableArray *seen = [[self.defaults arrayForKey:@"tokify.stats.seenIDs"]
+      mutableCopy] ?: [NSMutableArray array];
+  if ([seen containsObject:videoID]) return;
+  [seen addObject:videoID];
+  if (seen.count > 5000)
+    [seen removeObjectsInRange:NSMakeRange(0, seen.count - 4000)];
+  [self.defaults setObject:seen forKey:@"tokify.stats.seenIDs"];
+  [self.defaults setInteger:[self.defaults integerForKey:@"tokify.stats.videos"] + 1
+                     forKey:@"tokify.stats.videos"];
+}
+- (void)recordLike {
+  [self.defaults setInteger:[self.defaults integerForKey:@"tokify.stats.likes"] + 1
+                     forKey:@"tokify.stats.likes"];
+}
+- (void)statsSessionStarted {
+  if ([self.defaults doubleForKey:@"tokify.stats.sessionStart"] <= 0)
+    [self.defaults setDouble:NSDate.date.timeIntervalSince1970
+                      forKey:@"tokify.stats.sessionStart"];
+}
+- (void)statsSessionEnded {
+  double start = [self.defaults doubleForKey:@"tokify.stats.sessionStart"];
+  if (start <= 0) return;
+  double current = MAX(0, NSDate.date.timeIntervalSince1970 - start);
+  [self.defaults setDouble:[self.defaults doubleForKey:@"tokify.stats.totalSeconds"] + current
+                    forKey:@"tokify.stats.totalSeconds"];
+  [self.defaults setDouble:MAX([self.defaults doubleForKey:@"tokify.stats.longestSeconds"], current)
+                    forKey:@"tokify.stats.longestSeconds"];
+  [self.defaults removeObjectForKey:@"tokify.stats.sessionStart"];
+}
+- (void)resetStats {
+  for (NSString *key in @[@"tokify.stats.videos", @"tokify.stats.totalSeconds",
+                          @"tokify.stats.likes", @"tokify.stats.longestSeconds",
+                          @"tokify.stats.seenIDs"])
+    [self.defaults removeObjectForKey:key];
+  // A live session keeps its start; only the counters reset.
+}
+
+// -------------------------------------------------------------- bookmarks
+- (NSArray<NSDictionary *> *)bookmarks {
+  NSArray *stored = [self.defaults arrayForKey:@"tokify.bookmarks"];
+  NSMutableArray *clean = [NSMutableArray array];
+  for (id item in stored ?: @[])
+    if ([item isKindOfClass:NSDictionary.class]) [clean addObject:item];
+  return clean;
+}
+- (void)addBookmark:(NSDictionary *)bookmark {
+  if (![bookmark isKindOfClass:NSDictionary.class]) return;
+  NSMutableArray *all = [self.bookmarks mutableCopy];
+  // Same link twice is one bookmark; refresh it to the top instead.
+  NSString *link = bookmark[@"link"];
+  if ([link isKindOfClass:NSString.class] && link.length)
+    for (NSDictionary *old in [all copy])
+      if ([old[@"link"] isEqualToString:link]) [all removeObject:old];
+  [all insertObject:bookmark atIndex:0];
+  if (all.count > 500) [all removeObjectsInRange:NSMakeRange(500, all.count - 500)];
+  [self.defaults setObject:all forKey:@"tokify.bookmarks"];
+}
+- (void)removeBookmarkAtIndex:(NSUInteger)index {
+  NSMutableArray *all = [self.bookmarks mutableCopy];
+  if (index >= all.count) return;
+  [all removeObjectAtIndex:index];
+  [self.defaults setObject:all forKey:@"tokify.bookmarks"];
+}
+- (void)clearBookmarks {
+  [self.defaults removeObjectForKey:@"tokify.bookmarks"];
+}
+
 - (NSDictionary *)exportPayload {
   NSMutableDictionary *toggles = [NSMutableDictionary dictionary];
   NSMutableDictionary *values = [NSMutableDictionary dictionary];
@@ -168,11 +383,15 @@ NSString *const TKVersion = @"1.0.0-beta.3";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @3,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @4,
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
            @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",
-           @"draftNotes": [self.defaults stringForKey:@"tokify.draftNotesList"] ?: @""};
+           @"draftNotes": [self.defaults stringForKey:@"tokify.draftNotesList"] ?: @"",
+           @"commentKeywords": [self.defaults stringForKey:@"tokify.commentKeywords"] ?: @"",
+           @"commentHideWords": [self.defaults stringForKey:@"tokify.commentHideWords"] ?: @"",
+           @"bookmarks": self.bookmarks,
+           @"customPreset": [self.defaults objectForKey:@"tokify.preset.custom"] ?: @{}};
 }
 
 - (BOOL)importPayload:(NSDictionary *)payload {
@@ -198,6 +417,27 @@ NSString *const TKVersion = @"1.0.0-beta.3";
     [self.defaults setObject:payload[@"keywords"] forKey:@"tokify.keywords"];
   if ([payload[@"draftNotes"] isKindOfClass:NSString.class])
     [self.defaults setObject:payload[@"draftNotes"] forKey:@"tokify.draftNotesList"];
+  if ([payload[@"commentKeywords"] isKindOfClass:NSString.class])
+    [self.defaults setObject:payload[@"commentKeywords"] forKey:@"tokify.commentKeywords"];
+  if ([payload[@"commentHideWords"] isKindOfClass:NSString.class])
+    [self.defaults setObject:payload[@"commentHideWords"] forKey:@"tokify.commentHideWords"];
+  if ([payload[@"bookmarks"] isKindOfClass:NSArray.class]) {
+    NSMutableArray *clean = [NSMutableArray array];
+    for (id item in payload[@"bookmarks"]) {
+      if (![item isKindOfClass:NSDictionary.class]) continue;
+      NSMutableDictionary *bookmark = [NSMutableDictionary dictionary];
+      for (NSString *field in @[@"link", @"author", @"caption", @"note"])
+        if ([item[field] isKindOfClass:NSString.class])
+          bookmark[field] = item[field];
+      if ([item[@"savedAt"] isKindOfClass:NSNumber.class])
+        bookmark[@"savedAt"] = item[@"savedAt"];
+      if (bookmark.count) [clean addObject:bookmark];
+    }
+    [self.defaults setObject:clean forKey:@"tokify.bookmarks"];
+  }
+  if ([payload[@"customPreset"] isKindOfClass:NSDictionary.class] &&
+      [payload[@"customPreset"] count])
+    [self.defaults setObject:payload[@"customPreset"] forKey:@"tokify.preset.custom"];
   return YES;
 }
 
@@ -219,8 +459,12 @@ NSString *const TKVersion = @"1.0.0-beta.3";
     for (NSDictionary *row in section[@"rows"])
       [self.defaults removeObjectForKey:[self fullKey:[NSString stringWithFormat:@"%@.%@", section[@"id"], row[@"key"]]]];
   for (NSString *key in @[@"tokify.accent", @"tokify.accentName", @"tokify.saturation",
-                          @"tokify.keywords", @"tokify.draftNotesList"])
+                          @"tokify.keywords", @"tokify.draftNotesList",
+                          @"tokify.commentKeywords", @"tokify.commentHideWords",
+                          @"tokify.preset.custom"])
     [self.defaults removeObjectForKey:key];
   // tokify.whatsNew.seen is deliberately kept: resetting settings is not an update.
+  // Bookmarks and watch stats are user data, not settings; they survive a
+  // reset (About > Reset watch stats clears the counters).
 }
 @end

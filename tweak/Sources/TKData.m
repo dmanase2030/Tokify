@@ -5,6 +5,14 @@
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     sections = @[
+      @{@"id":@"presets",@"title":@"Presets",@"desc":@"clean, creator, minimal, fun",@"icon":@"slider.horizontal.3",@"isNew":@YES,@"sub":@"One tap, a whole setup. Save your own, too.",@"rows":@[
+        @{@"key":@"cleanFeed",@"title":@"Clean Feed",@"desc":@"hide the noise, keep the videos",@"icon":@"leaf",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"creator",@"title":@"Creator",@"desc":@"posting tools, counts and dates on",@"icon":@"pencil",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"minimal",@"title":@"Minimal",@"desc":@"just the video, almost nothing else",@"icon":@"circle",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"maxFun",@"title":@"Max Fun",@"desc":@"everything loud, all at once",@"icon":@"sparkles",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"myPreset",@"title":@"My preset",@"desc":@"apply the setup you saved",@"icon":@"bookmark",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"savePreset",@"title":@"Save my preset",@"desc":@"store the current setup as yours",@"icon":@"square.and.arrow.down",@"type":@"a",@"default":@"",@"options":@[]},
+      ]},
       @{@"id":@"features",@"title":@"Features",@"desc":@"scroll, confirm, copy",@"icon":@"square.grid.2x2",@"isNew":@NO,@"sub":@"The everyday stuff, tuned the way you like it.",@"rows":@[
         @{@"key":@"autoScroll",@"title":@"Auto-scroll",@"desc":@"moves to the next video when one ends",@"icon":@"arrow.up.arrow.down",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"progressBar",@"title":@"Progress bar",@"desc":@"a scrub bar on every video, in accent",@"icon":@"slider.horizontal.3",@"type":@"t",@"default":@YES,@"options":@[]},
@@ -16,6 +24,10 @@
         @{@"key":@"noPullRefresh",@"title":@"Disable pull-to-refresh",@"desc":@"pulling down stops reloading the feed",@"icon":@"arrow.clockwise",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"exactCounts",@"title":@"Exact counts",@"desc":@"12,408 likes instead of 12.4K",@"icon":@"number",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"showDate",@"title":@"Show upload date",@"desc":@"how long ago it was posted, by the username",@"icon":@"doc.text",@"type":@"t",@"default":@NO,@"options":@[]},
+        @{@"key":@"openGesture",@"title":@"Open Tokify with",@"desc":@"how the menu opens",@"icon":@"hand.tap",@"type":@"p",@"default":@"Floating button",@"options":@[@"Floating button",@"Shake",@"Two-finger tap",@"Long-press profile tab"]},
+        @{@"key":@"autoHideButton",@"title":@"Auto-hide button",@"desc":@"the floating button fades to the edge",@"icon":@"eye.slash",@"type":@"p",@"default":@"Never",@"options":@[@"Never",@"3 seconds",@"5 seconds",@"10 seconds"]},
+        @{@"key":@"bookmarkChip",@"title":@"Bookmark button",@"desc":@"a small save chip on every video",@"icon":@"bookmark",@"type":@"t",@"default":@NO,@"options":@[]},
+        @{@"key":@"bookmarks",@"title":@"Bookmarks",@"desc":@"saved video links, kept in Tokify",@"icon":@"bookmark.fill",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
       @{@"id":@"appearance",@"title":@"Appearance",@"desc":@"accent, tab bar, profile",@"icon":@"paintpalette",@"isNew":@YES,@"sub":@"Pick an accent and watch the whole app follow.",@"rows":@[
         @{@"key":@"coloursAccent",@"title":@"TikTok colours in accent",@"desc":@"likes, follow, story ring — in accent",@"icon":@"drop",@"type":@"t",@"default":@YES,@"options":@[]},
@@ -25,6 +37,8 @@
         @{@"key":@"adaptive",@"title":@"Adaptive interface",@"desc":@"colours flow with the video on screen",@"icon":@"circle.lefthalf.filled",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"captionSize",@"title":@"Caption size",@"desc":@"how big video captions render",@"icon":@"textformat.size",@"type":@"p",@"default":@"Default",@"options":@[@"Small",@"Default",@"Large",@"Extra large"]},
         @{@"key":@"buttonOpacity",@"title":@"Button opacity",@"desc":@"the right rail, faded to taste",@"icon":@"circle.righthalf.filled",@"type":@"p",@"default":@"100%",@"options":@[@"60%",@"80%",@"100%"]},
+        @{@"key":@"profileColumns",@"title":@"Profile grid columns",@"desc":@"how many videos across a profile",@"icon":@"square.grid.3x3",@"type":@"p",@"default":@"Default",@"options":@[@"Default",@"3",@"4",@"5"]},
+        @{@"key":@"profileThumb",@"title":@"Profile thumbnail shape",@"desc":@"square or tall profile thumbnails",@"icon":@"rectangle.portrait",@"type":@"p",@"default":@"Default",@"options":@[@"Default",@"Square",@"Tall"]},
       ]},
       @{@"id":@"playback",@"title":@"Playback",@"desc":@"speed, loop, gestures",@"icon":@"play.circle",@"isNew":@NO,@"sub":@"How videos play, loop and respond to your thumb.",@"rows":@[
         @{@"key":@"speed",@"title":@"Playback speed",@"desc":@"the speed every video starts at",@"icon":@"gauge",@"type":@"p",@"default":@"1x",@"options":@[@"0.5x",@"0.75x",@"1x",@"1.25x",@"1.5x",@"2x"]},
@@ -34,6 +48,7 @@
         @{@"key":@"startMuted",@"title":@"Start muted",@"desc":@"open quiet, tap for sound",@"icon":@"speaker.slash",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"seekGestures",@"title":@"Seek gestures",@"desc":@"double-tap the sides to skip",@"icon":@"forward.fill",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"volumeGesture",@"title":@"Volume gesture",@"desc":@"slide the right edge for volume",@"icon":@"speaker.wave.2",@"type":@"t",@"default":@NO,@"options":@[]},
+        @{@"key":@"seekAmount",@"title":@"Seek amount",@"desc":@"how far a double-tap side skip jumps",@"icon":@"forward.fill",@"type":@"p",@"default":@"10 seconds",@"options":@[@"5 seconds",@"10 seconds",@"15 seconds",@"30 seconds"]},
       ]},
       @{@"id":@"feed",@"title":@"Feed",@"desc":@"hide LIVE, filters, comments",@"icon":@"square.3.layers.3d",@"isNew":@NO,@"sub":@"Shape the For You page around what you actually watch.",@"rows":@[
         @{@"key":@"hideLive",@"title":@"Hide LIVE",@"desc":@"no live streams in the feed",@"icon":@"dot.radiowaves.left.and.right",@"type":@"t",@"default":@NO,@"options":@[]},
@@ -43,6 +58,8 @@
         @{@"key":@"keywordList",@"title":@"Keyword list",@"desc":@"your words, comma separated",@"icon":@"list.bullet",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"translucentComments",@"title":@"Translucent comments",@"desc":@"see the video through the comment sheet",@"icon":@"bubble.left",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"commentSize",@"title":@"Comment text size",@"desc":@"bigger or smaller comment text",@"icon":@"textformat.size",@"type":@"p",@"default":@"Default",@"options":@[@"Small",@"Default",@"Large"]},
+        @{@"key":@"commentKeywords",@"title":@"Highlight comments",@"desc":@"words that light comments up in accent",@"icon":@"bubble.left",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"commentHideWords",@"title":@"Hide comments with",@"desc":@"words that blank a comment out",@"icon":@"eye.slash",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
       @{@"id":@"avatar",@"title":@"Avatar",@"desc":@"shape, outline, rings",@"icon":@"person",@"isNew":@NO,@"sub":@"Profile pictures, your shape and your colours.",@"rows":@[
         @{@"key":@"shape",@"title":@"Avatar shape",@"desc":@"every profile picture, everywhere",@"icon":@"hexagon",@"type":@"p",@"default":@"Circle",@"options":@[@"Circle",@"Squircle",@"Hexagon",@"Rounded square"]},
@@ -88,6 +105,8 @@
         @{@"key":@"hideTabs",@"title":@"Hide top tabs",@"desc":@"Following / For You, out of the way",@"icon":@"capsule",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"hideRail",@"title":@"Hide right rail",@"desc":@"like, comment and share, hidden",@"icon":@"list.bullet",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"hideCaption",@"title":@"Hide caption",@"desc":@"no username, no caption, just video",@"icon":@"captions.bubble",@"type":@"t",@"default":@NO,@"options":@[]},
+        @{@"key":@"screenshotMode",@"title":@"Screenshot mode",@"desc":@"four-finger tap hides everything for a clean shot",@"icon":@"camera",@"type":@"t",@"default":@NO,@"options":@[]},
+        @{@"key":@"startScreenshot",@"title":@"Start screenshot mode",@"desc":@"hide it all now, two-finger tap brings it back",@"icon":@"camera.fill",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
       @{@"id":@"animations",@"title":@"Animations",@"desc":@"bounce, stagger, motion",@"icon":@"waveform",@"isNew":@NO,@"sub":@"How things move when you touch them.",@"rows":@[
         @{@"key":@"buttonBounce",@"title":@"Button bounce",@"desc":@"buttons spring back when tapped",@"icon":@"arrow.up.and.down",@"type":@"t",@"default":@YES,@"options":@[]},
@@ -107,10 +126,12 @@
         @{@"key":@"importSettings",@"title":@"Import settings",@"desc":@"from a file, or a pasted code",@"icon":@"square.and.arrow.down",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"reset",@"title":@"Reset Tokify",@"desc":@"every setting back to the defaults",@"icon":@"trash",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
-      @{@"id":@"about",@"title":@"About",@"desc":@"version, what's new",@"icon":@"rosette",@"isNew":@NO,@"sub":@"Tokify 1.0.0, beta 3. Built by Dieu.",@"rows":@[
+      @{@"id":@"about",@"title":@"About",@"desc":@"version, what's new",@"icon":@"rosette",@"isNew":@NO,@"sub":@"Tokify 1.0.0, beta 4. Built by Dieu.",@"rows":@[
         @{@"key":@"whatsNew",@"title":@"What's new",@"desc":@"the highlights for this version",@"icon":@"sparkles",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"version",@"title":@"Version",@"desc":@"the build you are running",@"icon":@"rosette",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"replaySetup",@"title":@"Replay setup",@"desc":@"see the first-load sheet again",@"icon":@"arrow.clockwise",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"watchStats",@"title":@"Watch stats",@"desc":@"your numbers, on this phone only — nothing leaves it",@"icon":@"chart.bar",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"resetStats",@"title":@"Reset watch stats",@"desc":@"every counter back to zero",@"icon":@"trash",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
     ];
   });
