@@ -4,6 +4,35 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.9
+
+- **Crash isolation** — Dieu reported the app crashing when putting
+  tweaks on, and about half the tweaks not firing. Apply is now split
+  into named groups (tab bar, hierarchy walk, progress, overlay,
+  gestures, reminder, feed scroll); before a group runs its name is
+  written to a marker file and cleared when the whole apply survives.
+  If the app dies mid-apply, the next launch turns only that group's
+  toggles off and toasts which ones — no crash loop, no whole-app
+  safe mode for a single bad tweak.
+- **Apply no longer fights the menu** — settings changes are batched
+  (presets/imports/theme packs post one notification, not one per
+  key), debounced 0.35s, main-queue only, and hierarchy-affecting
+  apply is deferred until the menu closes. Cheap updates (player
+  rate, progress bar) still happen live.
+- **Feature firing audit** — all 111 row keys script-checked both
+  directions against TKData/TKFeatures/TKMenu/Tweak: no mismatches;
+  the only stored-only rows remain App icon style/shape (iOS limit,
+  noted in the menu). Detection fragments widened for rail, caption
+  bar, top tabs, comments, avatars, suggested cards and LIVE, with
+  per-group fired/skipped counters.
+- **Diagnostics, deeper** — last applied group, menu-open deferral
+  state, auto-disabled tweaks, and per-group fired/skipped counts.
+- Hot-path hooks (label text/font, feed list) now bypass in safe
+  mode and off the main thread; the captions-always tap fires on the
+  next runloop, never mid-walk.
+
+Static-checked only until Dieu's device test.
+
 ## 1.0.0-beta.8
 
 - **Tokify in the side drawer** — the profile hamburger menu (Balance,

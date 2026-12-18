@@ -18,6 +18,10 @@ extern NSString *const TKVersion;
 - (void)setBool:(BOOL)value forKey:(NSString *)key;
 - (NSString *)stringForKey:(NSString *)key;
 - (void)setString:(NSString *)value forKey:(NSString *)key;
+// Beta 9: batch many writes (preset/import/theme) into ONE
+// settingsChanged notification, so apply runs once, not per key.
+- (void)beginBatch;
+- (void)endBatch;
 
 @property (nonatomic, copy) NSString *accentHex;
 @property (nonatomic, copy) NSString *accentName;

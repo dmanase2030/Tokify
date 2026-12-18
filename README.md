@@ -2,7 +2,7 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 8**, built by Dieu.
+request. Version **1.0.0 beta 9**, built by Dieu.
 
 The menu matches the approved mockup in `docs/mockup.html` — dark green-black,
 mint accent, scalloped icon badges, 2-column section cards, seal toggles,
@@ -45,7 +45,7 @@ pipeline with your decrypted TikTok IPA link, the same way Flytify does:
 3. The `ipa` workflow runs checks, then `build-ipa` on a Mac
    (`m4pro.medium`, Xcode 27.3 — Mac jobs use CircleCI credits): Theos,
    tools, fetch + validate the IPA, `gmake release`, inject.
-4. Download **`tokify-1.0.0-beta.8.ipa`** from the `build-ipa` job's
+4. Download **`tokify-1.0.0-beta.9.ipa`** from the `build-ipa` job's
    **Artifacts** tab (under `tokify-ipa/`). Rename `.zip` to `.ipa` if
    your browser did that.
 
@@ -61,7 +61,7 @@ no `GITHUB_TOKEN` is needed for this build.
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.8.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.9.ipa` as the build artifact.
 
 ### Locally
 
@@ -69,7 +69,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.8.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.9.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
@@ -78,6 +78,16 @@ make package   # plain .deb only, no IPA needed (jailbreak install)
 Sign and install the built IPA with Feather, SideStore, or AltStore, the
 same way as any sideloaded app. On a jailbroken phone, install the `.deb`
 from `make package` instead.
+
+## Beta 9: reliability
+
+Apply is batched, debounced, deferred while the menu is open, and
+split into named groups with a crash marker: if a group crashes the
+app, the next launch auto-disables only that group's toggles and
+toasts which ones (About > Diagnostics lists them, plus per-group
+fired/skipped counts). All 111 settings keys were script-audited
+against the feature layer — no mismatches; App icon style/shape
+remain the only stored-only rows (iOS alternate-icon limit).
 
 ## Beta 5: what is wired, what is blocked
 

@@ -1,9 +1,26 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.8";
+NSString *const TKVersion = @"1.0.0-beta.9";
 
-@implementation TKSettings
+@implementation TKSettings {
+  NSInteger _batchDepth;
+  BOOL _batchDirty;
+}
+- (void)postSettingsChanged {
+  if (_batchDepth > 0) { _batchDirty = YES; return; }
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
+}
+- (void)beginBatch { _batchDepth++; }
+- (void)endBatch {
+  if (_batchDepth > 0) _batchDepth--;
+  if (_batchDepth == 0 && _batchDirty) {
+    _batchDirty = NO;
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:@"tokify.settingsChanged" object:nil];
+  }
+}
 
 + (instancetype)shared {
   static TKSettings *shared;
@@ -16,6 +33,14 @@ NSString *const TKVersion = @"1.0.0-beta.8";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.9": @[
+      @{@"icon": @"shield", @"title": @"Crash isolation",
+        @"description": @"If a tweak ever crashes the app, Tokify turns just that one off next launch and tells you. The rest keep working."},
+      @{@"icon": @"bolt", @"title": @"Toggles that stick",
+        @"description": @"Settings now apply once, after you close the menu, instead of fighting TikTok while it is open. Presets apply in one pass."},
+      @{@"icon": @"stethoscope", @"title": @"Diagnostics, deeper",
+        @"description": @"Last applied tweak, auto-disabled tweaks, and per-group fired counts in About > Diagnostics."},
+    ],
     @"1.0.0-beta.8": @[
       @{@"icon": @"sidebar.left", @"title": @"Tokify in the side drawer",
         @"description": @"The profile side menu gets a Tokify row under Settings and privacy. The Settings card and floating button still work too."},
@@ -124,8 +149,7 @@ NSString *const TKVersion = @"1.0.0-beta.8";
 }
 - (void)setBool:(BOOL)value forKey:(NSString *)key {
   [self.defaults setBool:value forKey:[self fullKey:key]];
-  [[NSNotificationCenter defaultCenter]
-      postNotificationName:@"tokify.settingsChanged" object:nil];
+  [self postSettingsChanged];
 }
 - (NSString *)stringForKey:(NSString *)key {
   id stored = [self.defaults objectForKey:[self fullKey:key]];
@@ -135,8 +159,7 @@ NSString *const TKVersion = @"1.0.0-beta.8";
 }
 - (void)setString:(NSString *)value forKey:(NSString *)key {
   [self.defaults setObject:value ?: @"" forKey:[self fullKey:key]];
-  [[NSNotificationCenter defaultCenter]
-      postNotificationName:@"tokify.settingsChanged" object:nil];
+  [self postSettingsChanged];
 }
 
 - (NSString *)accentHex {
@@ -215,12 +238,13 @@ NSString *const TKVersion = @"1.0.0-beta.8";
 - (void)applyThemePack:(NSString *)name {
   NSDictionary *pack = TKSettings.themePacks[name];
   if (![pack isKindOfClass:NSDictionary.class]) return;
+  [self beginBatch];
   [self setString:name forKey:@"appearance.themePack"];
   self.accentHex = pack[@"accent"];
   self.accentName = pack[@"accentName"];
   self.saturation = [pack[@"saturation"] doubleValue];
-  [[NSNotificationCenter defaultCenter]
-      postNotificationName:@"tokify.settingsChanged" object:nil];
+  [self postSettingsChanged];
+  [self endBatch];
 }
 
 // ----------------------------------------------------------- custom accent
@@ -259,8 +283,7 @@ NSString *const TKVersion = @"1.0.0-beta.8";
   if (recents.count > 8)
     [recents removeObjectsInRange:NSMakeRange(8, recents.count - 8)];
   [self.defaults setObject:recents forKey:@"tokify.accentRecents"];
-  [[NSNotificationCenter defaultCenter]
-      postNotificationName:@"tokify.settingsChanged" object:nil];
+  [self postSettingsChanged];
   return YES;
 }
 
@@ -368,6 +391,7 @@ NSString *const TKVersion = @"1.0.0-beta.8";
           ? @([self boolForKey:key]) : [self stringForKey:key];
     }
   }
+  [self beginBatch];
   NSDictionary *toggles = bundle[@"toggles"];
   for (NSString *key in toggles)
     if ([toggles[key] isKindOfClass:NSNumber.class])
@@ -382,8 +406,8 @@ NSString *const TKVersion = @"1.0.0-beta.8";
     self.accentName = bundle[@"accentName"];
   if ([bundle[@"saturation"] isKindOfClass:NSNumber.class])
     self.saturation = [bundle[@"saturation"] doubleValue];
-  [[NSNotificationCenter defaultCenter]
-      postNotificationName:@"tokify.settingsChanged" object:nil];
+  [self postSettingsChanged];
+  [self endBatch];
   if (![oldAccent isEqualToString:self.accentHex] ||
       oldSaturation != self.saturation) return YES;
   for (NSString *key in oldAppearance) {
@@ -405,8 +429,7 @@ NSString *const TKVersion = @"1.0.0-beta.8";
   if (![payload isKindOfClass:NSDictionary.class]) return NO;
   NSString *oldAccent = self.accentHex;
   BOOL ok = [self importPayload:payload];
-  [[NSNotificationCenter defaultCenter]
-      postNotificationName:@"tokify.settingsChanged" object:nil];
+  [self postSettingsChanged];
   return ok && ![oldAccent isEqualToString:self.accentHex];
 }
 
@@ -549,7 +572,7 @@ NSString *const TKVersion = @"1.0.0-beta.8";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @7,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @9,
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
            @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",
@@ -564,9 +587,13 @@ NSString *const TKVersion = @"1.0.0-beta.8";
 
 - (BOOL)importPayload:(NSDictionary *)payload {
   if (![payload isKindOfClass:NSDictionary.class]) return NO;
+  [self beginBatch];
   NSDictionary *toggles = payload[@"toggles"];
   NSDictionary *values = payload[@"values"];
-  if (![toggles isKindOfClass:NSDictionary.class]) return NO;
+  if (![toggles isKindOfClass:NSDictionary.class]) {
+    [self endBatch];
+    return NO;
+  }
   // Only known keys are applied; anything else in the file is ignored.
   for (NSDictionary *section in TKData.sections) {
     for (NSDictionary *row in section[@"rows"]) {
@@ -618,6 +645,8 @@ NSString *const TKVersion = @"1.0.0-beta.8";
   if ([payload[@"customPreset"] isKindOfClass:NSDictionary.class] &&
       [payload[@"customPreset"] count])
     [self.defaults setObject:payload[@"customPreset"] forKey:@"tokify.preset.custom"];
+  [self postSettingsChanged];
+  [self endBatch];
   return YES;
 }
 
