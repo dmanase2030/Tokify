@@ -875,8 +875,15 @@ static UIView *TKLogoTile(CGFloat size) {
   [beta.widthAnchor constraintGreaterThanOrEqualToConstant:74].active = YES;
   [beta.heightAnchor constraintEqualToConstant:36].active = YES;
   [beta addTarget:self action:@selector(betaTapped) forControlEvents:UIControlEventTouchUpInside];
+  // Trailing spacer keeps the BETA pill clear of the close chevron
+  // button Tweak.x overlays at the window's top-right (beta 10
+  // screenshot: pill clipped underneath it).
+  UIView *closeSpace = [UIView new];
+  [closeSpace.widthAnchor constraintEqualToConstant:52].active = YES;
+  [closeSpace setContentHuggingPriority:UILayoutPriorityRequired
+                                forAxis:UILayoutConstraintAxisHorizontal];
   UIStackView *header = [[UIStackView alloc]
-      initWithArrangedSubviews:@[TKLogoTile(46), titles, beta]];
+      initWithArrangedSubviews:@[TKLogoTile(46), titles, beta, closeSpace]];
   header.spacing = 12;
   header.alignment = UIStackViewAlignmentCenter;
   return header;
@@ -909,8 +916,12 @@ static UIView *TKLogoTile(CGFloat size) {
   index.clipsToBounds = YES;
   [index setContentHuggingPriority:UILayoutPriorityRequired
                            forAxis:UILayoutConstraintAxisHorizontal];
+  UIView *closeSpace = [UIView new];
+  [closeSpace.widthAnchor constraintEqualToConstant:52].active = YES;
+  [closeSpace setContentHuggingPriority:UILayoutPriorityRequired
+                                forAxis:UILayoutConstraintAxisHorizontal];
   UIStackView *bar = [[UIStackView alloc]
-      initWithArrangedSubviews:@[back, title, index]];
+      initWithArrangedSubviews:@[back, title, index, closeSpace]];
   bar.spacing = 10;
   bar.alignment = UIStackViewAlignmentCenter;
   return bar;
@@ -927,11 +938,16 @@ static UIView *TKLogoTile(CGFloat size) {
   box.layer.borderColor = TKLine().CGColor;
   [box.heightAnchor constraintEqualToConstant:48].active = YES;
   UIImageView *icon = TKFixedSymbol(@"magnifyingglass", 17, 20, 20);
-  icon.tintColor = TKFaint();
+  icon.tintColor = TKMuted();
   icon.translatesAutoresizingMaskIntoConstraints = NO;
   [box addSubview:icon];
   _searchField = [UITextField new];
-  _searchField.placeholder = @"Search all 111 settings";
+  // Attributed placeholder in muted (not faint): the plain placeholder
+  // rendered near-invisible on the card (beta 10 screenshot).
+  _searchField.attributedPlaceholder = [[NSAttributedString alloc]
+      initWithString:@"Search all 111 settings"
+          attributes:@{NSForegroundColorAttributeName: TKMuted(),
+                       NSFontAttributeName: TKFont(15, UIFontWeightRegular)}];
   _searchField.font = TKFont(15, UIFontWeightRegular);
   _searchField.textColor = TKText();
   _searchField.tintColor = TKAccent();
@@ -1074,7 +1090,9 @@ static UIView *TKLogoTile(CGFloat size) {
   NSArray *stats = @[@[@(TKSettings.shared.totalOn), @"features on"],
                      @[@(TKSettings.shared.changedCount), @"changed"],
                      @[@(TKData.sections.count), @"sections"],
-                     @[TKSettings.versionLabel, @"version"]];
+                     @[[NSString stringWithFormat:@"b%@",
+                         [TKVersion componentsSeparatedByString:@"."].lastObject],
+                       @"version 1.0.0"]];
   NSMutableArray *statViews = [NSMutableArray array];
   for (NSArray *stat in stats) {
     UILabel *value = TKLabel([stat[0] description], 17, UIFontWeightHeavy,
@@ -1113,20 +1131,20 @@ static UIView *TKLogoTile(CGFloat size) {
     [chip addTarget:self action:@selector(quickTapped:) forControlEvents:UIControlEventTouchUpInside];
     [chips addObject:chip];
   }
-  UIScrollView *chipScroll = [UIScrollView new];
-  chipScroll.showsHorizontalScrollIndicator = NO;
-  UIStackView *chipRow = [[UIStackView alloc] initWithArrangedSubviews:chips];
-  chipRow.spacing = 8;
-  chipRow.translatesAutoresizingMaskIntoConstraints = NO;
-  [chipScroll addSubview:chipRow];
-  [NSLayoutConstraint activateConstraints:@[
-    [chipRow.topAnchor constraintEqualToAnchor:chipScroll.contentLayoutGuide.topAnchor],
-    [chipRow.bottomAnchor constraintEqualToAnchor:chipScroll.contentLayoutGuide.bottomAnchor],
-    [chipRow.leadingAnchor constraintEqualToAnchor:chipScroll.contentLayoutGuide.leadingAnchor],
-    [chipRow.trailingAnchor constraintEqualToAnchor:chipScroll.contentLayoutGuide.trailingAnchor],
-    [chipRow.heightAnchor constraintEqualToAnchor:chipScroll.frameLayoutGuide.heightAnchor],
-    [chipScroll.heightAnchor constraintEqualToConstant:40],
-  ]];
+  // 2x2 grid: the old horizontal scroll cut "What's new" off the right
+  // edge (beta 10 screenshot). All four chips always fully visible.
+  UIStackView *chipRow1 = [[UIStackView alloc]
+      initWithArrangedSubviews:@[chips[0], chips[1]]];
+  UIStackView *chipRow2 = [[UIStackView alloc]
+      initWithArrangedSubviews:@[chips[2], chips[3]]];
+  for (UIStackView *row in @[chipRow1, chipRow2]) {
+    row.spacing = 8;
+    row.distribution = UIStackViewDistributionFillEqually;
+  }
+  UIStackView *chipScroll = [[UIStackView alloc]
+      initWithArrangedSubviews:@[chipRow1, chipRow2]];
+  chipScroll.axis = UILayoutConstraintAxisVertical;
+  chipScroll.spacing = 8;
   UIView *divider = [UIView new];
   divider.backgroundColor = TKLine();
   [divider.heightAnchor constraintEqualToConstant:1].active = YES;
@@ -1670,6 +1688,10 @@ static UIView *TKLogoTile(CGFloat size) {
     }
   }
   [self haptic];
+  // Beta 11: accent writes now notify, so the floating button and
+  // TikTok-side accent colours update on menu close like any toggle.
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
   [self rebuild];
   [self showRestartBanner];
 }
