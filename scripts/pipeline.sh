@@ -60,4 +60,25 @@ echo "    $TWEAK_DEB"
 echo "==> injecting"
 # -w drops the Watch app if present; -s fakesigns for TrollStore-style installs.
 cyan -i "$IN" -o "$OUT" -f "$TWEAK_DEB" ${BUNDLE_ID:+-b "$BUNDLE_ID"} -n "Tokify" -w -s --overwrite
+
+# Beta 19 bundled fonts (OFL): cyan only injects the dylib, so add the
+# font files into the app bundle as TokifyFonts/ where TKSettings
+# registers them from. The IPA is re-signed by ESign/Feather after
+# this, same as the injected dylib already required.
+if [ -d "$ROOT/tweak/Fonts" ]; then
+  echo "==> adding bundled fonts"
+  python3 - "$OUT" "$APP_DIR" "$ROOT/tweak/Fonts" <<'PYEOF'
+import base64, glob, os, sys, zipfile
+out, app_dir, fonts = sys.argv[1], sys.argv[2], sys.argv[3]
+# Fonts are stored base64 (.ttf.b64) in the repo so they survive
+# text-only upload paths; decode them into the app bundle here.
+with zipfile.ZipFile(out, "a", zipfile.ZIP_DEFLATED) as z:
+    existing = set(z.namelist())
+    for path in sorted(glob.glob(os.path.join(fonts, "*.ttf.b64"))):
+        arc = app_dir + "TokifyFonts/" + os.path.basename(path)[:-4]
+        if arc not in existing:
+            with open(path, "rb") as f:
+                z.writestr(arc, base64.b64decode(f.read()))
+PYEOF
+fi
 echo "==> done: $OUT"

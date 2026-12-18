@@ -33,7 +33,7 @@
       @{@"id":@"appearance",@"title":@"Appearance",@"desc":@"theme, accent, tab bar, profile",@"icon":@"paintpalette",@"isNew":@YES,@"sub":@"Theme packs and accent colour for TikTok itself and the menu. Applies when you close the menu.",@"rows":@[
         @{@"key":@"themePack",@"title":@"Theme pack",@"desc":@"Menu and TikTok colours, accent and saturation in one tap",@"icon":@"paintpalette",@"type":@"p",@"default":@"Mint",@"options":@[@"Mint",@"Larpz Pink",@"Midnight",@"Sunset",@"Mono"]},
         @{@"key":@"customAccent",@"title":@"Custom accent",@"desc":@"Any hex colour for menu and TikTok. Overrides the theme pack accent",@"icon":@"eyedropper",@"type":@"a",@"default":@"",@"options":@[]},
-        @{@"key":@"coloursAccent",@"title":@"TikTok colours in accent",@"desc":@"Recolour tab bar, top tabs, rail, follow buttons and rings in TikTok",@"icon":@"drop",@"type":@"t",@"default":@YES,@"options":@[]},
+        @{@"key":@"coloursAccent",@"title":@"TikTok colours in accent",@"desc":@"One accent everywhere: tab bar, top tabs, rail, follow buttons, rings and progress in TikTok",@"icon":@"drop",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"bgAccent",@"title":@"Backgrounds in accent",@"desc":@"Tint tab bar, capsule, comments and caption backgrounds too",@"icon":@"photo",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"capsuleTabs",@"title":@"Feed tabs on a capsule",@"desc":@"Put Following / For You on a floating pill",@"icon":@"capsule",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"newTabBar",@"title":@"New tab bar",@"desc":@"Floating capsule tab bar instead of the flat bar",@"icon":@"dock.rectangle",@"type":@"t",@"default":@YES,@"options":@[]},
@@ -106,10 +106,12 @@
         @{@"key":@"draftNotesList",@"title":@"My draft notes",@"desc":@"Your draft notes. TikTok does not expose its drafts",@"icon":@"square.and.pencil",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"uploadReminder",@"title":@"Upload reminder",@"desc":@"Daily 7pm reminder if you have not posted",@"icon":@"bell",@"type":@"t",@"default":@NO,@"options":@[]},
       ]},
-      @{@"id":@"font",@"title":@"Font",@"desc":@"family, size, bold captions",@"icon":@"textformat",@"isNew":@NO,@"sub":@"Typeface and text size for feed captions and comments.",@"rows":@[
-        @{@"key":@"family",@"title":@"Font family",@"desc":@"Typeface for feed captions and comments",@"icon":@"textformat",@"type":@"p",@"default":@"System",@"options":@[@"System",@"Rounded",@"Mono",@"Serif"]},
-        @{@"key":@"textSize",@"title":@"Text size",@"desc":@"Text size for feed captions and comments",@"icon":@"textformat.size",@"type":@"p",@"default":@"Default",@"options":@[@"Small",@"Default",@"Large",@"Extra large"]},
+      @{@"id":@"font",@"title":@"Font",@"desc":@"family, size, bold captions",@"icon":@"textformat",@"isNew":@NO,@"sub":@"Typeface and text size across TikTok — feed, comments, inbox, profile and settings. Text colour is never changed, so nothing goes ghost.",@"rows":@[
+        @{@"key":@"family",@"title":@"Font family",@"desc":@"Typeface across TikTok. Inter, Poppins, Work Sans, Condensed, JetBrains Mono, Playfair and Caveat are bundled with Tokify",@"icon":@"textformat",@"type":@"p",@"default":@"System",@"options":@[@"System",@"Rounded",@"Mono",@"Serif",@"Inter",@"Poppins",@"Work Sans",@"Condensed",@"JetBrains Mono",@"Playfair",@"Caveat"]},
+        @{@"key":@"textSize",@"title":@"Text size",@"desc":@"Text size across TikTok, scaled from each label's own size",@"icon":@"textformat.size",@"type":@"p",@"default":@"Default",@"options":@[@"Small",@"Default",@"Large",@"Extra large"]},
         @{@"key":@"boldCaptions",@"title":@"Bold captions",@"desc":@"Make video captions bold",@"icon":@"bold",@"type":@"t",@"default":@YES,@"options":@[]},
+        @{@"key":@"uploadFont",@"title":@"Upload font",@"desc":@"Add your own .ttf or .otf from Files. It joins the font list above",@"icon":@"square.and.arrow.up",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"manageFonts",@"title":@"My uploaded fonts",@"desc":@"See and delete fonts you uploaded to Tokify",@"icon":@"folder",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
       @{@"id":@"appicon",@"title":@"App icon",@"desc":@"Home Screen icon, iOS limits",@"icon":@"app",@"isNew":@NO,@"sub":@"What iOS allows here is limited. The rows explain exactly what can change.",@"rows":@[
         @{@"key":@"iconStyle",@"title":@"Icon style",@"desc":@"Only alternate icons TikTok itself ships can be used",@"icon":@"app",@"type":@"p",@"default":@"Classic",@"options":@[@"Classic",@"Accent",@"Mono",@"Inverted"]},

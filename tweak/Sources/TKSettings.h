@@ -31,6 +31,20 @@ extern NSString *const TKVersion;
 - (UIColor *)accentColor;
 + (UIColor *)colorFromHex:(NSString *)hex;
 + (NSArray<NSArray<NSString *> *> *)accents; // [name, hex]
+// Beta 19 bundled fonts (OFL, tweak/Fonts, licences in
+// docs/font-licenses): register once, guarded; resolve a picker
+// family name to a real font at a size/weight, nil = system design.
++ (void)registerBundledFonts;
++ (nullable UIFont *)bundledFontForFamily:(NSString *)family
+                                     size:(CGFloat)size bold:(BOOL)bold;
++ (NSArray<NSString *> *)bundledFontFamilies;
+// Beta 19 custom fonts: Dieu uploads .ttf/.otf via Files; copies live
+// in Documents/TokifyFontsCustom, re-registered every launch, listed
+// in the font picker next to bundled families. 10MB cap, corrupt
+// files rejected. Delete removes the files (selected family resets).
++ (NSArray<NSString *> *)customFontFamilies;
++ (nullable NSString *)installCustomFontAtURL:(NSURL *)url;
++ (BOOL)deleteCustomFontFamily:(NSString *)family;
 
 // Theme packs (beta 5): a pack sets menu colours + accent + saturation
 // together. A custom accent overrides the pack accent until the pack is

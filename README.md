@@ -177,8 +177,16 @@ sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
   TikTok already declares photo-add permission)
 - My name colour, Tokify badge, and a real gradient name (beta 3:
   accent-to-cyan-to-pink pattern text, regenerated at label size)
-- Font family (system / rounded / mono / serif), text size, bold
-  captions — TikTok's labels only, never the Tokify menu
+- Font family across TikTok (feed, comments, inbox, profile,
+  settings): system / rounded / mono / serif plus bundled Inter,
+  Poppins, Work Sans, Roboto Condensed, JetBrains Mono, Playfair
+  Display and Caveat (Regular + Bold, latin subsets, SIL Open Font
+  License 1.1 — files in `tweak/Fonts/`, licences in
+  `docs/font-licenses/`). IPA builds copy them into the app bundle
+  as `TokifyFonts/`; .deb builds install them under
+  `/Library/Application Support/Tokify/Fonts`. Only the typeface and
+  relative size change — text colour is never touched, so light
+  surfaces stay readable. Picker previews each family in itself
 - Creator: hashtag sets and caption templates on the keyboard bar of
   caption editors (preset sets, editable after insertion)
 - Draft notes (beta 3): a notes list in Creator > My draft notes, kept
