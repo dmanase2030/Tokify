@@ -608,6 +608,7 @@ static UIView *TKLogoTile(CGFloat size) {
 @property (nonatomic, strong) NSMutableArray<UIView *> *cards;
 @property (nonatomic, strong) UIButton *gravityReset;
 @property (nonatomic, copy) NSString *query;
+@property (nonatomic, strong) CAGradientLayer *glowLayer;
 @end
 
 @implementation TKMenuViewController
@@ -651,7 +652,7 @@ static UIView *TKLogoTile(CGFloat size) {
                   (id)TKBG().CGColor];
   glow.locations = @[@0, @0.35, @0.75];
   glow.frame = self.view.bounds;
-  glow.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+  self.glowLayer = glow;
   [self.view.layer insertSublayer:glow atIndex:0];
 
   _scrollView = [UIScrollView new];
@@ -673,6 +674,13 @@ static UIView *TKLogoTile(CGFloat size) {
     [_stack.trailingAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.trailingAnchor constant:-16],
   ]];
   [self rebuild];
+}
+
+- (void)viewDidLayoutSubviews {
+  [super viewDidLayoutSubviews];
+  // CALayer has no autoresizingMask on iOS (macOS only); size the glow
+  // gradient with the view on every layout pass instead.
+  self.glowLayer.frame = self.view.bounds;
 }
 
 - (void)clearStack {
@@ -1734,14 +1742,19 @@ static UIView *TKLogoTile(CGFloat size) {
 }
 - (UIView *)findInPresented:(NSString *)identifier {
   __block UIView *found = nil;
-  __block void (^walk)(UIView *) = ^(UIView *view) {
+  // Weak self-reference breaks the block's retain cycle; the strong local
+  // `walk` keeps it alive for the whole synchronous traversal.
+  __block void (^walk)(UIView *);
+  __weak void (^weakWalk)(UIView *);
+  walk = ^(UIView *view) {
     if (found) return;
     if ([view.accessibilityIdentifier isEqualToString:identifier]) {
       found = view;
       return;
     }
-    for (UIView *sub in view.subviews) walk(sub);
+    for (UIView *sub in view.subviews) weakWalk(sub);
   };
+  weakWalk = walk;
   walk(self.presentedViewController.view);
   return found;
 }
