@@ -2,7 +2,7 @@
 #import "TKData.h"
 #import <math.h>
 
-NSString *const TKVersion = @"1.0.0-beta.16";
+NSString *const TKVersion = @"1.0.0-beta.17";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -56,6 +56,14 @@ NSString *const TKVersion = @"1.0.0-beta.16";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.17": @[
+      @{@"icon": @"shield", @"title": @"Auto-scroll, safely",
+        @"description": @"Auto-scroll was the crashing feature. It now checks the feed is on screen, verifies TikTok's advance method, fires once per video, and never advances photo posts. Turn it back on — offences reset with this update."},
+      @{@"icon": @"eye.slash", @"title": @"Top tabs hide by position",
+        @"description": @"Hide top tabs now finds the whole top row (LIVE, city, Following, Shop, For You) by where it sits, not just exact labels. Hide Shop and Hide LIVE cover their top entries too."},
+      @{@"icon": @"stethoscope", @"title": @"Readable toasts",
+        @"description": @"Crash and recovery messages are a compact card above the tab bar with the full text wrapped — no more clipped full-width banner."},
+    ],
     @"1.0.0-beta.16": @[
       @{@"icon": @"shield", @"title": @"Turning something on sticks",
         @"description": @"Every toggle now saves to disk the moment you flip it, and launch applies one group at a time with pauses between. Reopening TikTok no longer crashes into everything turning off."},

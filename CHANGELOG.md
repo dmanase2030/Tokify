@@ -4,6 +4,28 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.17
+
+- **Auto-scroll crash fixed** — beta 16 video evidence: feedScroll
+  group quarantined, then `features.autoScroll` auto-disabled after
+  two crashes (recovery worked as designed; auto-scroll was the
+  culprit). Advance now: main thread, app active, menu closed, real
+  video item with finite duration (photo/carousel/live never
+  advance), one advance per item with 2.5s cooldown, feed VC alive
+  and on screen, `scrollToNextVideo` signature verified (exact
+  no-argument), paging fallback only when not dragging/decelerating,
+  marker + breadcrumb around the advance. Group offences reset on
+  version update so a fixed feature can be turned back on cleanly.
+- **Toast redesign** — compact rounded card above the tab bar,
+  accent background with readable ink, full text wrapped (old
+  single-line banner clipped long recovery messages at both edges).
+  All toasts use it; one at a time; long messages stay up longer.
+- **Hide top tabs / Shop / LIVE by position** — TikTok 48.1.0 top
+  bar (LIVE | city | Following | Shop | For You) is detected as a
+  row by baseline + Following/For You presence, city tab included
+  whatever its name; Shop/LIVE top entries obey Hide Shop / Hide
+  LIVE when Hide top tabs is off. Restore on toggle-off unchanged.
+
 ## 1.0.0-beta.16
 
 - **Launch crash + everything turning off, fixed** — Dieu: "Crashes

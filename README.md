@@ -2,9 +2,12 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 16**, built by Dieu.
+request. Version **1.0.0 beta 17**, built by Dieu.
 
-Beta 16 fixes "put something on, reopen, crash, everything turns
+Beta 17 fixes the auto-scroll crash (on-screen/signature/photo
+guards, one advance per video, offences reset on update), makes
+toasts a readable compact card, and hides the top tab row by
+position. Beta 16 fixes "put something on, reopen, crash, everything turns
 off": toggles persist to disk immediately, launch groups apply one
 at a time with pauses, a crashing group is quarantined for one
 launch with its toggles left on (safe mode/update pause no longer
@@ -76,7 +79,7 @@ pipeline with your decrypted TikTok IPA link, the same way Flytify does:
 3. The `ipa` workflow runs checks, then `build-ipa` on a Mac
    (`m4pro.medium`, Xcode 27.3 — Mac jobs use CircleCI credits): Theos,
    tools, fetch + validate the IPA, `gmake release`, inject.
-4. Download **`tokify-1.0.0-beta.16.ipa`** from the `build-ipa` job's
+4. Download **`tokify-1.0.0-beta.17.ipa`** from the `build-ipa` job's
    **Artifacts** tab (under `tokify-ipa/`). Rename `.zip` to `.ipa` if
    your browser did that.
 
@@ -92,7 +95,7 @@ no `GITHUB_TOKEN` is needed for this build.
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.16.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.17.ipa` as the build artifact.
 
 ### Locally
 
@@ -100,7 +103,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.16.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.17.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 

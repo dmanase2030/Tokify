@@ -715,8 +715,16 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.16';
+var VERSION = '1.0.0-beta.17';
 var CHANGELOG = {
+  '1.0.0-beta.17': [
+    {icon:'shield', title:'Auto-scroll, safely',
+     description:'Auto-scroll was the crashing feature. It now checks the feed is on screen, verifies TikTok advance method, fires once per video, and never advances photo posts. Turn it back on — offences reset with this update.'},
+    {icon:'eyeOff', title:'Top tabs hide by position',
+     description:'Hide top tabs now finds the whole top row (LIVE, city, Following, Shop, For You) by where it sits, not just exact labels. Hide Shop and Hide LIVE cover their top entries too.'},
+    {icon:'stethoscope', title:'Readable toasts',
+     description:'Crash and recovery messages are a compact card above the tab bar with the full text wrapped — no more clipped full-width banner.'}
+  ],
   '1.0.0-beta.16': [
     {icon:'shield', title:'Turning something on sticks',
      description:'Every toggle now saves to disk the moment you flip it, and launch applies one group at a time with pauses between. Reopening TikTok no longer crashes into everything turning off.'},
@@ -1448,7 +1456,7 @@ function customAccentSheet(){
 
 /* ================= export / import / reset ================= */
 function settingsPayload(){
-  return { app:'Tokify', version:VERSION, beta:16, accent:state.accent, accentName:state.accentName,
+  return { app:'Tokify', version:VERSION, beta:17, accent:state.accent, accentName:state.accentName,
            saturation:state.saturation, toggles:state.toggles, values:state.values };
 }
 function applyPayload(p){
