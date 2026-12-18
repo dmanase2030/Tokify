@@ -13,5 +13,11 @@ void TKFeaturesInstall(void);
 // Re-apply scan-based features (tab bar, hide interface, avatars, ...).
 // Cheap when nothing scan-based is enabled; safe to call often.
 void TKFeaturesApply(void);
+// Crash-loop safe mode: YES when the previous launch died during the
+// launch window. Hierarchy work, gestures, overlay, reminder and app
+// lock are paused for that launch; floating button + menu still work.
+BOOL TKFeaturesSafeMode(void);
+// One-time safe-mode toast (call after the floating button installs).
+void TKFeaturesAnnounceSafeMode(void);
 
 NS_ASSUME_NONNULL_END

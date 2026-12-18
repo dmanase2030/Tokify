@@ -48,7 +48,9 @@ static void TKShowCover(BOOL blur) {
   if (TKCoverWindow) return;
   UIWindowScene *scene = nil;
   for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-    if ([s isKindOfClass:UIWindowScene.class]) scene = (UIWindowScene *)s;
+    if ([s isKindOfClass:UIWindowScene.class] &&
+        s.activationState == UISceneActivationStateForegroundActive)
+      scene = (UIWindowScene *)s;
   if (!scene) return;
   TKCoverWindow = [[UIWindow alloc] initWithWindowScene:scene];
   TKCoverWindow.windowLevel = UIWindowLevelAlert + 10;
@@ -86,7 +88,9 @@ static void TKPresentMenuLocked(void) {
   }
   UIWindowScene *scene = nil;
   for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-    if ([s isKindOfClass:UIWindowScene.class]) scene = (UIWindowScene *)s;
+    if ([s isKindOfClass:UIWindowScene.class] &&
+        s.activationState == UISceneActivationStateForegroundActive)
+      scene = (UIWindowScene *)s;
   if (!scene) return;
   TKMenuWindow = [[UIWindow alloc] initWithWindowScene:scene];
   TKMenuWindow.windowLevel = UIWindowLevelAlert + 1;
@@ -171,7 +175,7 @@ static void TKInstallFloatingButton(void) {
       scene = (UIWindowScene *)s;
   if (!scene) return;
   TKButtonWindow = [[TKPassthroughWindow alloc] initWithWindowScene:scene];
-  TKButtonWindow.windowLevel = UIWindowLevelAlert;
+  TKButtonWindow.windowLevel = UIWindowLevelAlert - 1;
   TKButtonWindow.backgroundColor = UIColor.clearColor;
   UIViewController *vc = [UIViewController new];
   vc.view.backgroundColor = UIColor.clearColor;
@@ -346,8 +350,13 @@ static void TKAuthenticateIfNeeded(void) {
         @try {
           TKInstallFloatingButton();
           NSLog(@"[Tokify] floating button installed");
-          TKAuthenticateIfNeeded();
-          TKArmSleepTimer();
+          if (TKFeaturesSafeMode()) {
+            NSLog(@"[Tokify] safe mode: app lock + sleep timer paused");
+            TKFeaturesAnnounceSafeMode();
+          } else {
+            TKAuthenticateIfNeeded();
+            TKArmSleepTimer();
+          }
         } @catch (NSException *e) {
           NSLog(@"[Tokify] launch UI failed: %@ %@", e.name, e.reason);
         }
@@ -368,8 +377,12 @@ static void TKAuthenticateIfNeeded(void) {
           (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @try {
           TKInstallFloatingButton();
-          TKAuthenticateIfNeeded();
-          TKArmSleepTimer();
+          if (TKFeaturesSafeMode()) {
+            TKFeaturesAnnounceSafeMode();
+          } else {
+            TKAuthenticateIfNeeded();
+            TKArmSleepTimer();
+          }
         } @catch (NSException *e) {
           NSLog(@"[Tokify] launch UI failed: %@ %@", e.name, e.reason);
         }

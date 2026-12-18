@@ -28,6 +28,7 @@
         @{@"key":@"autoHideButton",@"title":@"Auto-hide button",@"desc":@"the floating button fades to the edge",@"icon":@"eye.slash",@"type":@"p",@"default":@"Never",@"options":@[@"Never",@"3 seconds",@"5 seconds",@"10 seconds"]},
         @{@"key":@"bookmarkChip",@"title":@"Bookmark button",@"desc":@"a small save chip on every video",@"icon":@"bookmark",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"bookmarks",@"title":@"Bookmarks",@"desc":@"saved video links, kept in Tokify",@"icon":@"bookmark.fill",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"settingsEntry",@"title":@"Tokify in TikTok settings",@"desc":@"a Tokify button inside TikTok's Settings page",@"icon":@"gearshape",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"videoInfo",@"title":@"Video info panel",@"desc":@"three-finger tap shows the real numbers",@"icon":@"info.circle",@"type":@"t",@"default":@NO,@"options":@[]},
       ]},
       @{@"id":@"appearance",@"title":@"Appearance",@"desc":@"accent, tab bar, profile",@"icon":@"paintpalette",@"isNew":@YES,@"sub":@"Pick an accent and watch the whole app follow.",@"rows":@[

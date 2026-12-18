@@ -29,6 +29,45 @@ static void TKGuarded(NSString *step, void (^work)(void)) {
 }
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
 
+// Crash-loop safe mode (beta 5 crash round 2): @try/@catch cannot catch
+// EXC_BAD_ACCESS, stack overflow or UIKit inconsistency aborts, so a
+// launch that dies inside the launch window must not repeat the same
+// work next time. First didBecomeActive arms a persisted flag; 15s of
+// stable runtime (or a clean resign-active) clears it. A launch that
+// finds the flag still set from <10 minutes ago pauses all hierarchy
+// work, tab surgery, gestures, overlay and reminder for that launch —
+// floating button + menu only, so settings stay reachable. Surviving
+// that launch clears the flag, so safe mode never persists.
+static BOOL TKSafeMode;
+static BOOL TKSafeModeAnnounced;
+BOOL TKFeaturesSafeMode(void) { return TKSafeMode; }
+static void TKLaunchFlagClear(NSString *why) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  if (![defaults boolForKey:@"tokify.launch.inProgress"]) return;
+  [defaults setBool:NO forKey:@"tokify.launch.inProgress"];
+  [defaults synchronize];
+  NSLog(@"[Tokify] launch flag cleared (%@)", why);
+}
+static void TKLaunchFlagArm(void) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+  BOOL wasArmed = [defaults boolForKey:@"tokify.launch.inProgress"];
+  NSTimeInterval armedAt =
+      [defaults doubleForKey:@"tokify.launch.timestamp"];
+  if (wasArmed && armedAt > 0 && now - armedAt < 600) {
+    TKSafeMode = YES;
+    NSLog(@"[Tokify] SAFE MODE: previous launch died %.0fs in, "
+          @"features paused this launch", now - armedAt);
+  }
+  [defaults setBool:YES forKey:@"tokify.launch.inProgress"];
+  [defaults setDouble:now forKey:@"tokify.launch.timestamp"];
+  [defaults synchronize];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    TKLaunchFlagClear(@"15s stable");
+  });
+}
+
 // Last seen global playback-speed picker value (speed memory watches for
 // deliberate changes). Declared here: first assigned in TKRememberDate.
 static NSString *TKLastGlobalSpeed;
@@ -43,6 +82,7 @@ static void TKBookmarkCurrent(void);
 static void TKRefreshCurrentVideo(void);
 static void TKUpdateOverlay(void);
 static void TKInstallProfileTabPress(void);
+static void TKInjectSettingsEntry(UIViewController *vc);
 
 static BOOL TKIsTokifyView(UIView *view) {
   // Our own windows sit above UIWindowLevelNormal; never restyle them.
@@ -85,6 +125,14 @@ static void TKToast(NSString *message) {
     [UIView animateWithDuration:0.3 delay:1.2 options:0 animations:^{ toast.alpha = 0; }
                      completion:^(BOOL done2) { [toast removeFromSuperview]; }];
   }];
+}
+
+void TKFeaturesAnnounceSafeMode(void) {
+  if (!TKSafeMode || TKSafeModeAnnounced) return;
+  TKSafeModeAnnounced = YES;
+  NSLog(@"[Tokify] safe mode toast shown");
+  TKToast(@"Tokify safe mode: previous launch crashed, "
+          @"features paused this launch");
 }
 
 // Swizzle helper: exchanges implementations only when both sides exist.
@@ -925,6 +973,14 @@ static BOOL TKBypassConfirm;
 - (void)tk_viewDidAppear:(BOOL)animated {
   [self tk_viewDidAppear:animated];
   if (!TKLaunchSettled()) return; // never during splash/launch
+  // Settings entry is just a menu button: allowed in safe mode too.
+  if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
+    __weak UIViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      TKGuarded(@"settingsEntry", ^{ TKInjectSettingsEntry(weakSelf); });
+    });
+  }
+  if (TKSafeMode) return;
   if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
     static NSTimeInterval lastApply;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
@@ -1141,10 +1197,19 @@ static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
   }
 }
 
+static NSInteger TKWalkBudget;
 static void TKWalk(UIView *view, int depth, void (^visit)(UIView *)) {
   if (!view || depth > 16) return;
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ TKWalk(view, depth, visit); });
+    return;
+  }
+  if (depth == 0) TKWalkBudget = 6000;
+  if (--TKWalkBudget < 0) return; // pathological hierarchy: stop, never hang
   visit(view);
-  for (UIView *sub in view.subviews) TKWalk(sub, depth + 1, visit);
+  // Snapshot: visit may mutate the hierarchy (hide/restyle/add blur),
+  // and mutating subviews while enumerating them is a crash.
+  for (UIView *sub in [view.subviews copy]) TKWalk(sub, depth + 1, visit);
 }
 
 static BOOL TKClassContains(UIView *view, NSArray<NSString *> *fragments) {
@@ -1273,7 +1338,7 @@ static void TKWatchFeedScroll(void) {
 @implementation UIScrollView (TKMotionBlur)
 - (void)tk_setContentOffset:(CGPoint)offset {
   [self tk_setContentOffset:offset];
-  if (TKLaunchSettled() && TKOn(@"fun.motionBlur") &&
+  if (!TKSafeMode && TKLaunchSettled() && TKOn(@"fun.motionBlur") &&
       TKWatcher().scrollView == self)
     TKGuarded(@"motionBlur", ^{ [TKWatcher() scrollViewDidScroll]; });
 }
@@ -1283,7 +1348,7 @@ static void TKWatchFeedScroll(void) {
 // Cells cascade in on first appearance. Delegate willDisplayCell belongs
 // to TikTok, so this rides didMoveToWindow on the cell classes instead.
 static void TKStaggerCell(UIView *cell) {
-  if (!cell.window || !TKOn(@"animations.listStagger") ||
+  if (TKSafeMode || !cell.window || !TKOn(@"animations.listStagger") ||
       TKOn(@"animations.reduceMotion") || TKIsTokifyView(cell) ||
       objc_getAssociatedObject(cell, TKStaggerKey)) return;
   objc_setAssociatedObject(cell, TKStaggerKey, @YES,
@@ -1413,49 +1478,105 @@ static UITabBarItem *TKRemovedShopItem;
 static NSInteger TKRemovedShopIndex = -1;
 static BOOL TKDefaultTabApplied;
 
-static UITabBarController *TKFindTabController(UIViewController *vc) {
+static UITabBarController *TKFindTabControllerDepth(UIViewController *vc,
+                                                    int depth) {
+  if (!vc || depth > 12) return nil;
   if ([vc isKindOfClass:UITabBarController.class]) return (UITabBarController *)vc;
-  for (UIViewController *child in vc.childViewControllers) {
-    UITabBarController *found = TKFindTabController(child);
+  for (UIViewController *child in [vc.childViewControllers copy]) {
+    UITabBarController *found = TKFindTabControllerDepth(child, depth + 1);
     if (found) return found;
   }
-  if (vc.presentedViewController) return TKFindTabController(vc.presentedViewController);
+  if (vc.presentedViewController)
+    return TKFindTabControllerDepth(vc.presentedViewController, depth + 1);
   return nil;
+}
+static UITabBarController *TKFindTabController(UIViewController *vc) {
+  return TKFindTabControllerDepth(vc, 0);
 }
 
 static void TKApplyTabBar(void) {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ TKApplyTabBar(); });
+    return;
+  }
   UIWindow *window = TKAppWindow();
   if (!window) return;
   UITabBarController *tabs = TKFindTabController(window.rootViewController);
   if (!tabs) return;
   TKTabController = tabs;
+  // Never do tab surgery under a presented sheet (login/onboarding is
+  // exactly when round-2 crashed), mid-transition, or off-window.
+  // viewDidAppear re-applies after dismissal, so skipping is safe.
+  UIViewController *selected = tabs.selectedViewController;
+  if (!tabs.view.window || tabs.presentedViewController ||
+      selected.presentedViewController ||
+      window.rootViewController.presentedViewController ||
+      tabs.transitionCoordinator || selected.transitionCoordinator) {
+    static NSTimeInterval lastSkipLog;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    if (now - lastSkipLog > 5) {
+      lastSkipLog = now;
+      NSLog(@"[Tokify] tab surgery skipped (sheet/transition/off-window)");
+    }
+    return;
+  }
   BOOL hideShop = TKOn(@"feed.hideShop");
   if (hideShop && !TKRemovedShopVC) {
     NSArray<UIViewController *> *vcs = tabs.viewControllers;
-    for (NSUInteger i = 0; i < vcs.count; i++) {
-      NSString *title = vcs[i].tabBarItem.title ?: @"";
-      NSString *label = vcs[i].tabBarItem.accessibilityLabel ?: @"";
-      NSString *className = NSStringFromClass(vcs[i].class);
-      if ([title containsString:@"Shop"] || [label containsString:@"Shop"] ||
-          [className containsString:@"Commerce"] || [className containsString:@"Shop"]) {
-        if (tabs.selectedIndex == (NSInteger)i) break; // never yank the visible tab
-        TKRemovedShopVC = vcs[i];
-        TKRemovedShopItem = vcs[i].tabBarItem;
-        TKRemovedShopIndex = (NSInteger)i;
-        NSMutableArray *kept = [vcs mutableCopy];
-        [kept removeObjectAtIndex:i];
-        tabs.viewControllers = kept;
-        break;
+    if (vcs.count > 3) {
+      for (NSUInteger i = 0; i < vcs.count; i++) {
+        NSString *title = vcs[i].tabBarItem.title ?: @"";
+        NSString *label = vcs[i].tabBarItem.accessibilityLabel ?: @"";
+        NSString *className = NSStringFromClass(vcs[i].class);
+        if ([title containsString:@"Shop"] || [label containsString:@"Shop"] ||
+            [className containsString:@"Commerce"] || [className containsString:@"Shop"]) {
+          if (tabs.selectedIndex == (NSInteger)i) break; // never yank visible tab
+          // Next runloop, re-checked: UIKit aborts on VC removal during
+          // its own layout/transition work, and @try cannot catch that.
+          UIViewController *shopVC = vcs[i];
+          NSInteger shopIndex = (NSInteger)i;
+          dispatch_async(dispatch_get_main_queue(), ^{
+            TKGuarded(@"removeShopTab", ^{
+              if (TKRemovedShopVC || !tabs.view.window ||
+                  tabs.presentedViewController ||
+                  tabs.transitionCoordinator ||
+                  tabs.viewControllers.count <= 3 ||
+                  ![tabs.viewControllers containsObject:shopVC] ||
+                  tabs.selectedViewController == shopVC) return;
+              NSInteger before = tabs.selectedIndex;
+              TKRemovedShopVC = shopVC;
+              TKRemovedShopItem = shopVC.tabBarItem;
+              TKRemovedShopIndex = shopIndex;
+              NSMutableArray *kept = [tabs.viewControllers mutableCopy];
+              [kept removeObject:shopVC];
+              tabs.viewControllers = kept;
+              if (before >= (NSInteger)kept.count)
+                tabs.selectedIndex = kept.count - 1;
+              else if (before > shopIndex)
+                tabs.selectedIndex = before - 1;
+              NSLog(@"[Tokify] Shop tab removed");
+            });
+          });
+          break;
+        }
       }
     }
   } else if (!hideShop && TKRemovedShopVC) {
-    NSMutableArray *vcs = [tabs.viewControllers mutableCopy];
-    NSInteger index = MIN(TKRemovedShopIndex, (NSInteger)vcs.count);
-    [vcs insertObject:TKRemovedShopVC atIndex:MAX(0, index)];
-    tabs.viewControllers = vcs;
-    TKRemovedShopVC = nil;
-    TKRemovedShopItem = nil;
-    TKRemovedShopIndex = -1;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      TKGuarded(@"restoreShopTab", ^{
+        if (!TKRemovedShopVC || tabs.presentedViewController ||
+            tabs.transitionCoordinator) return;
+        NSMutableArray *vcs = [tabs.viewControllers mutableCopy];
+        if (![vcs containsObject:TKRemovedShopVC]) {
+          NSInteger index = MIN(TKRemovedShopIndex, (NSInteger)vcs.count);
+          [vcs insertObject:TKRemovedShopVC atIndex:MAX(0, index)];
+          tabs.viewControllers = vcs;
+        }
+        TKRemovedShopVC = nil;
+        TKRemovedShopItem = nil;
+        TKRemovedShopIndex = -1;
+      });
+    });
   }
   // New tab bar / adaptive interface / backgrounds in accent. Originals
   // are stored once and restored when everything is turned off. The bar
@@ -1529,7 +1650,7 @@ static void TKApplyTabBar(void) {
     TKDefaultTabApplied = YES;
     NSString *choice = TKPick(@"features.defaultTab");
     if ([choice isEqualToString:@"Profile"]) {
-      tabs.selectedIndex = tabs.viewControllers.count - 1;
+      tabs.selectedIndex = MAX(0, (NSInteger)tabs.viewControllers.count - 1);
     } else {
       tabs.selectedIndex = 0; // Following and For You both live on Home
       if ([choice isEqualToString:@"Following"]) {
@@ -2028,6 +2149,7 @@ static void TKUpdateOverlay(void) {
 static BOOL TKCleanSessionOn;
 
 void TKFeaturesApply(void) {
+  if (TKSafeMode) return; // crash-loop safe mode: button + menu only
   if (!TKLaunchSettled()) return;
   UIWindow *window = TKAppWindow();
   if (!window) return;
@@ -2483,6 +2605,68 @@ static void TKInstallProfileTabPress(void) {
 }
 @end
 
+// ------------------------------------------------- TikTok settings entry
+// "Add the mod menu in the TikTok setting": a Tokify pill anchored in
+// TikTok's own Settings page, next to the floating button. Mutating
+// TikTok's settings table data source is unsafe, so this is an anchored
+// pill in the settings view instead of a fake table row. User-navigated
+// page, well after launch; idempotent via associated-object marker;
+// allowed in safe mode (it only opens the menu).
+static const void *TKSettingsEntryKey = &TKSettingsEntryKey;
+
+@interface TKSettingsEntryTarget : NSObject
+@end
+@implementation TKSettingsEntryTarget
+- (void)openTokify {
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.openMenu" object:nil];
+}
+@end
+
+static void TKInjectSettingsEntry(UIViewController *vc) {
+  if (!vc || !vc.view.window) return;
+  if (!TKOn(@"features.settingsEntry")) return;
+  NSString *name = NSStringFromClass(vc.class);
+  if ([name hasPrefix:@"TK"]) return;
+  if (![name containsString:@"Settings"] && ![name containsString:@"Setting"])
+    return;
+  if (objc_getAssociatedObject(vc.view, TKSettingsEntryKey)) return;
+  objc_setAssociatedObject(vc.view, TKSettingsEntryKey, @YES,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  static TKSettingsEntryTarget *target;
+  if (!target) target = [TKSettingsEntryTarget new];
+  UIButton *pill = [UIButton buttonWithType:UIButtonTypeCustom];
+  pill.backgroundColor = TKSettings.shared.accentColor;
+  pill.layer.cornerRadius = 22;
+  pill.layer.cornerCurve = kCACornerCurveContinuous;
+  pill.layer.shadowColor = UIColor.blackColor.CGColor;
+  pill.layer.shadowOpacity = 0.35;
+  pill.layer.shadowRadius = 12;
+  pill.layer.shadowOffset = CGSizeMake(0, 4);
+  [pill setImage:[UIImage systemImageNamed:@"music.note"]
+        forState:UIControlStateNormal];
+  [pill setTitle:@"  Tokify · Mod menu" forState:UIControlStateNormal];
+  pill.titleLabel.font = [UIFont systemFontOfSize:15
+                                           weight:UIFontWeightSemibold];
+  [pill setTitleColor:[TKSettings colorFromHex:@"#0d1a10"]
+             forState:UIControlStateNormal];
+  pill.tintColor = [TKSettings colorFromHex:@"#0d1a10"];
+  pill.accessibilityLabel = @"Tokify mod menu";
+  [pill addTarget:target action:@selector(openTokify)
+      forControlEvents:UIControlEventTouchUpInside];
+  pill.translatesAutoresizingMaskIntoConstraints = NO;
+  [vc.view addSubview:pill];
+  [NSLayoutConstraint activateConstraints:@[
+    [pill.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
+    [pill.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor
+                                      constant:-18],
+    [pill.heightAnchor constraintEqualToConstant:44],
+    [pill.widthAnchor constraintGreaterThanOrEqualToConstant:190],
+  ]];
+  [vc.view bringSubviewToFront:pill];
+  NSLog(@"[Tokify] settings entry injected into %@", name);
+}
+
 // ------------------------------------------------------------------ install
 
 void TKFeaturesInstall(void) {
@@ -2569,8 +2753,10 @@ void TKFeaturesInstall(void) {
       AVPlayer *player = TKCurrentPlayer;
       if (player && player.rate > 0) player.rate = TKDesiredRate();
       TKGuarded(@"settingsChanged", ^{
-        TKApplyUploadReminder(YES);
-        TKUpdateOverlay();
+        if (!TKSafeMode) {
+          TKApplyUploadReminder(YES);
+          TKUpdateOverlay();
+        }
         if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
           TKSetScreenshotMode(NO);
         TKFeaturesApply();
@@ -2588,6 +2774,7 @@ void TKFeaturesInstall(void) {
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
       [TKSettings.shared statsSessionEnded];
+      TKLaunchFlagClear(@"clean resign active");
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
@@ -2597,12 +2784,18 @@ void TKFeaturesInstall(void) {
       if (first) {
         TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
         NSLog(@"[Tokify] didBecomeActive (first)");
+        TKGuarded(@"launchFlag", ^{ TKLaunchFlagArm(); });
       }
       TKGuarded(@"statsStart", ^{ [TKSettings.shared statsSessionStarted]; });
+      if (TKSafeMode) {
+        NSLog(@"[Tokify] safe mode: skipping gestures/overlay/reminder/apply");
+        return;
+      }
       // Hierarchy surgery waits out the splash screen on first launch.
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
           (int64_t)((first ? 2.5 : 0.1) * NSEC_PER_SEC)),
           dispatch_get_main_queue(), ^{
+        if (TKSafeMode) return;
         TKGuarded(@"installGestures", ^{ TKInstallGestures(); });
         TKGuarded(@"updateOverlay", ^{ TKUpdateOverlay(); });
         TKGuarded(@"uploadReminder", ^{ TKApplyUploadReminder(NO); });
@@ -2615,12 +2808,16 @@ void TKFeaturesInstall(void) {
     if (UIApplication.sharedApplication.applicationState ==
         UIApplicationStateActive && TKFirstActiveTime == 0) {
       TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        TKGuarded(@"installGestures", ^{ TKInstallGestures(); });
-        TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
-        NSLog(@"[Tokify] launch work done (late load)");
-      });
+      TKGuarded(@"launchFlag", ^{ TKLaunchFlagArm(); });
+      if (!TKSafeMode) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          if (TKSafeMode) return;
+          TKGuarded(@"installGestures", ^{ TKInstallGestures(); });
+          TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
+          NSLog(@"[Tokify] launch work done (late load)");
+        });
+      }
     }
   });
 }
