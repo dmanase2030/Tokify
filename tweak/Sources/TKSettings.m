@@ -415,7 +415,7 @@ NSString *const TKVersion = @"1.0.0-beta.5";
     return;
   NSArray *seen = [self.defaults arrayForKey:@"tokify.stats.seenIDs"] ?: @[];
   [self.defaults setObject:seen forKey:@"tokify.stats.seenBeforeToday"];
-  [self.defaults setString:today forKey:@"tokify.stats.seenDay"];
+  [self.defaults setObject:today forKey:@"tokify.stats.seenDay"];
 }
 - (NSSet<NSString *> *)previouslySeenVideoIDs {
   [self rolloverSeenSnapshotIfNeeded];
