@@ -9,6 +9,20 @@
 # no test step (and no .circleci/test-suites.yml) for now.
 version: 2.1
 
+# Accepted so triggering with an IPA link does not error, but unused here:
+# CircleCI runs Linux checks only. The IPA build (which reads IPA_URL as an
+# environment variable) runs in Codemagic, workflow "Tokify IPA".
+parameters:
+  ipa_url:
+    type: string
+    default: ""
+  IPA_URL:
+    type: string
+    default: ""
+  Ipa_url:
+    type: string
+    default: ""
+
 functions:
   setup-python: github.com/circleci-functions/setup-python@v0.5.0
 
