@@ -151,7 +151,7 @@
     flex: 1; min-width: 0; background: none; border: 0; outline: 0;
     color: var(--text); font: inherit; font-size: 15px; height: 100%;
   }
-  .search input::placeholder { color: var(--faint); }
+  .search input::placeholder { color: var(--muted); }
   .search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
   .search .clear {
     width: 36px; height: 36px; border-radius: 50%; flex: none;
@@ -517,7 +517,7 @@
 
   .logo-tile { background: none; color: inherit; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
   .app-head .logo-tile { width: 54px; height: 54px; border-radius: 16px; }
-  .quick { display: flex; gap: 8px; overflow-x: auto; margin: 14px -20px 0; padding: 0 20px 2px; scrollbar-width: none; }
+  .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
   .quick::-webkit-scrollbar { display: none; }
   .chip { flex: none; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,.07); color: var(--muted); border: 1px solid var(--line); font-size: 13px; font-weight: 700; transition: background .18s, color .18s; }
   .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
@@ -715,8 +715,18 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.10';
+var VERSION = '1.0.0-beta.11';
 var CHANGELOG = {
+  '1.0.0-beta.11': [
+    {icon:'bolt', title:'Tweaks work in TikTok now',
+     description:'Hide rail, caption, tabs and Shop, tab bar style, accent colours and comments now re-apply as you scroll and when new videos load, not just once.'},
+    {icon:'palette', title:'Your colour is back',
+     description:'Presets no longer wash your accent to white. If Minimal had done that, beta 11 restores your theme colour once. Mono stays mono.'},
+    {icon:'stethoscope', title:'Diagnostics tells the truth',
+     description:'About > Diagnostics now says exactly what is blocking apply, which hooks installed, and whether rail, caption, top tabs and tab bar were found.'},
+    {icon:'grid', title:'Menu header fixed',
+     description:'BETA pill clear of the close button, version fits, quick chips wrap in a grid, and search text is readable.'}
+  ],
   '1.0.0-beta.10': [
     {icon:'sliders', title:'Settings, redone',
      description:'Every menu screen rebuilt: sticky search, a Done button that is always there, and plainer words on all 111 settings.'},
@@ -1019,7 +1029,7 @@ function renderHero(){
       '<div><b class="accent" id="statOn">' + totalOn() + '</b><span>features on</span></div>' +
       '<div><b id="statChanged">' + changedCount() + '</b><span>changed</span></div>' +
       '<div><b>' + SECTIONS.length + '</b><span>sections</span></div>' +
-      '<div><b>' + esc(versionLabel()) + '</b><span>version</span></div>' +
+      '<div><b>b' + VERSION.split('.').pop() + '</b><span>version 1.0.0</span></div>' +
     '</div>' +
     '<div class="quick">' + QUICK.map(function(q){
       return '<button type="button" class="chip" data-nav="' + q[0] + '">' + q[1] + '</button>';
@@ -1399,7 +1409,7 @@ function customAccentSheet(){
 
 /* ================= export / import / reset ================= */
 function settingsPayload(){
-  return { app:'Tokify', version:VERSION, beta:10, accent:state.accent, accentName:state.accentName,
+  return { app:'Tokify', version:VERSION, beta:11, accent:state.accent, accentName:state.accentName,
            saturation:state.saturation, toggles:state.toggles, values:state.values };
 }
 function applyPayload(p){
