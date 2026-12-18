@@ -12,6 +12,15 @@
 static BOOL TKOn(NSString *key) { return [TKSettings.shared boolForKey:key]; }
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
 
+// Screenshot mode session (beta 4): hides rail/caption/tabs/top bar/tab
+// bar/progress/floating button until two-finger tap or the 30s safety
+// auto-restore. Distinct from clean mode; reuses the same hide machinery.
+static BOOL TKScreenshotOn;
+static NSInteger TKScreenshotToken;
+static void TKSetScreenshotMode(BOOL on);
+static void TKBookmarkCurrent(void);
+static void TKInstallProfileTabPress(void);
+
 static BOOL TKIsTokifyView(UIView *view) {
   // Our own windows sit above UIWindowLevelNormal; never restyle them.
   if (view.window && view.window.windowLevel > UIWindowLevelNormal) return YES;
@@ -165,7 +174,51 @@ static NSString *TKAwemeDescription(id aweme) {
   return nil;
 }
 
+// Video identity learned from feed models, for bookmarks. Keyed by
+// caption; ambiguous captions are dropped so a bookmark never carries
+// another video's link.
+static NSMutableDictionary<NSString *, NSDictionary *> *TKVideoByCaption;
+static NSMutableSet<NSString *> *TKAmbiguousCaptions;
+
+static NSString *TKAwemeID(id aweme) {
+  for (NSString *key in @[@"awemeId", @"aweme_id", @"itemId", @"id"]) {
+    id value = TKSafeKV(aweme, key);
+    if ([value isKindOfClass:NSString.class] && [value length] &&
+        [[value stringByTrimmingCharactersInSet:
+            NSCharacterSet.decimalDigitCharacterSet] length] == 0)
+      return value;
+    if ([value isKindOfClass:NSNumber.class] && [value longLongValue] > 0)
+      return [value stringValue];
+  }
+  return nil;
+}
+
 static void TKLearnFromAweme(id aweme) {
+  NSString *videoID = TKAwemeID(aweme);
+  NSString *author = TKAuthorName(aweme);
+  NSString *desc = TKAwemeDescription(aweme);
+  // Watch stats: distinct videos seen in the model pass (local-only).
+  [TKSettings.shared recordVideoSeen:videoID ?:
+      (desc ? [NSString stringWithFormat:@"%@\n%@", author ?: @"", desc] : nil)];
+  if (desc) {
+    if (!TKVideoByCaption) {
+      TKVideoByCaption = [NSMutableDictionary dictionary];
+      TKAmbiguousCaptions = [NSMutableSet set];
+    }
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    if (author) info[@"author"] = author;
+    info[@"caption"] = desc;
+    if (videoID && author)
+      info[@"link"] = [NSString stringWithFormat:
+          @"https://www.tiktok.com/@%@/video/%@", author, videoID];
+    NSDictionary *existing = TKVideoByCaption[desc];
+    if (existing && ![existing isEqualToDictionary:info]) {
+      [TKAmbiguousCaptions addObject:desc];
+      [TKVideoByCaption removeObjectForKey:desc];
+    } else if (![TKAmbiguousCaptions containsObject:desc]) {
+      TKVideoByCaption[desc] = info;
+    }
+  }
   id stats = TKSafeKV(aweme, @"statistics");
   if (stats) {
     for (NSString *key in @[@"diggCount", @"commentCount", @"shareCount",
@@ -183,8 +236,6 @@ static void TKLearnFromAweme(id aweme) {
   double now = NSDate.date.timeIntervalSince1970;
   if (seconds < 1420070400 || seconds > now + 86400) return; // sane range
   NSNumber *stamp = @((long long)seconds);
-  NSString *desc = TKAwemeDescription(aweme);
-  NSString *author = TKAuthorName(aweme);
   if (desc) TKRememberDate(desc, stamp);
   if (desc && author)
     TKRememberDate([author stringByAppendingFormat:@"\n%@", desc], stamp);
@@ -204,13 +255,11 @@ static NSString *TKRelativeDate(NSNumber *stamp) {
   return [NSString stringWithFormat:@"%dy ago", (int)(age / (86400 * 365))];
 }
 
-// Keyword filter: the user's own word list (Feed > Keyword list), capped
-// by the picker. Empty list or Off = no filtering, ever.
-static NSArray<NSString *> *TKActiveKeywords(void) {
-  NSString *mode = TKPick(@"feed.keywordFilter");
-  if ([mode isEqualToString:@"Off"]) return @[];
+// The user's own word lists (keyword filter, comment tools), comma or
+// newline separated. Empty list = the feature does nothing, ever.
+static NSArray<NSString *> *TKWordList(NSString *defaultsKey) {
   NSString *raw = [NSUserDefaults.standardUserDefaults
-      stringForKey:@"tokify.keywords"] ?: @"";
+      stringForKey:defaultsKey] ?: @"";
   NSMutableArray<NSString *> *words = [NSMutableArray array];
   NSCharacterSet *seps =
       [NSCharacterSet characterSetWithCharactersInString:@",\n"];
@@ -219,6 +268,12 @@ static NSArray<NSString *> *TKActiveKeywords(void) {
         NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
     if (word.length) [words addObject:word];
   }
+  return words;
+}
+static NSArray<NSString *> *TKActiveKeywords(void) {
+  NSString *mode = TKPick(@"feed.keywordFilter");
+  if ([mode isEqualToString:@"Off"]) return @[];
+  NSArray<NSString *> *words = TKWordList(@"tokify.keywords");
   NSInteger cap = [mode integerValue]; // "3 words" / "10 words"
   if (cap > 0 && (NSInteger)words.count > cap)
     return [words subarrayWithRange:NSMakeRange(0, cap)];
@@ -290,21 +345,24 @@ static float TKDesiredRate(void) {
 // Progress bar overlay (own window, touches only on the bar itself).
 @interface TKBarWindow : UIWindow
 @property (nonatomic, weak) UIView *touchView;
+@property (nonatomic, weak) UIView *touchView2;
 @end
 @implementation TKBarWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
   UIView *hit = [super hitTest:point withEvent:event];
-  return hit == self.touchView ? hit : nil;
+  return (hit == self.touchView || hit == self.touchView2) ? hit : nil;
 }
 @end
 
 static TKBarWindow *TKProgressWindow;
 static UIView *TKProgressTrack;
 static UIView *TKProgressFill;
+static UIButton *TKBookmarkChip;
 
 @interface TKProgressTarget : NSObject
 @end
 @implementation TKProgressTarget
+- (void)bookmarkTapped { TKBookmarkCurrent(); }
 - (void)scrub:(UIPanGestureRecognizer *)gesture {
   AVPlayer *player = TKCurrentPlayer;
   AVPlayerItem *item = player.currentItem;
@@ -347,15 +405,38 @@ static void TKEnsureProgressBar(void) {
       [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(scrub:)]];
   [vc.view addSubview:TKProgressTrack];
   TKProgressWindow.touchView = TKProgressTrack;
+  // Bookmark chip: small save button above the progress bar, right side.
+  TKBookmarkChip = [UIButton buttonWithType:UIButtonTypeCustom];
+  [TKBookmarkChip setImage:[UIImage systemImageNamed:@"bookmark.fill"]
+                  forState:UIControlStateNormal];
+  TKBookmarkChip.tintColor = [TKSettings colorFromHex:@"#0d1a10"];
+  TKBookmarkChip.backgroundColor = TKSettings.shared.accentColor;
+  TKBookmarkChip.layer.cornerRadius = 19;
+  TKBookmarkChip.layer.cornerCurve = kCACornerCurveContinuous;
+  TKBookmarkChip.frame = CGRectMake(bounds.size.width - 62,
+                                    bounds.size.height - 142, 46, 38);
+  TKBookmarkChip.autoresizingMask =
+      UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+  TKBookmarkChip.accessibilityLabel = @"Bookmark this video";
+  [TKBookmarkChip addTarget:target action:@selector(bookmarkTapped)
+           forControlEvents:UIControlEventTouchUpInside];
+  TKBookmarkChip.hidden = YES;
+  [vc.view addSubview:TKBookmarkChip];
+  TKProgressWindow.touchView2 = TKBookmarkChip;
   TKProgressWindow.hidden = YES;
 }
 
 static void TKUpdateProgress(void) {
   BOOL show = TKOn(@"features.progressBar") && TKCurrentPlayer &&
-              TKCurrentPlayer.rate > 0;
-  if (show) TKEnsureProgressBar();
+              TKCurrentPlayer.rate > 0 && !TKScreenshotOn;
+  BOOL chip = TKOn(@"features.bookmarkChip") && !TKScreenshotOn &&
+              TKCurrentPlayer != nil;
+  if (show || chip) TKEnsureProgressBar();
   if (!TKProgressWindow) return;
-  TKProgressWindow.hidden = !show;
+  TKProgressWindow.hidden = !(show || chip);
+  TKProgressTrack.hidden = !show;
+  TKBookmarkChip.hidden = !chip;
+  if (chip) TKBookmarkChip.backgroundColor = TKSettings.shared.accentColor;
   if (!show) return;
   TKProgressFill.backgroundColor = TKSettings.shared.accentColor;
   AVPlayerItem *item = TKCurrentPlayer.currentItem;
@@ -583,6 +664,15 @@ static BOOL TKBypassConfirm;
         return;
       }
     }
+  }
+  // Watch stats: a like tap that reaches here goes through (a confirmed
+  // like counts on the Yes re-send; the blocked first tap returned above).
+  if (events == UIControlEventTouchUpInside &&
+      [self isKindOfClass:UIButton.class] && !TKIsTokifyView(self)) {
+    NSString *label = self.accessibilityLabel ?: @"";
+    if (([label containsString:@"Like"] || [label containsString:@"like"]) &&
+        ![label containsString:@"Unlike"] && ![label containsString:@"unlike"])
+      [TKSettings.shared recordLike];
   }
   // Follow animation: spring + accent glow, never blocks the tap. When
   // confirm-follow is on, this runs on the confirmed re-send instead.
@@ -853,6 +943,9 @@ static const void *TKGestureKey = &TKGestureKey;
 static const void *TKOrigStyleKey = &TKOrigStyleKey;
 static const void *TKStaggerKey = &TKStaggerKey;
 static const void *TKCaptionTapKey = &TKCaptionTapKey;
+static const void *TKCommentBgKey = &TKCommentBgKey;
+static const void *TKGridOrigKey = &TKGridOrigKey;
+static const void *TKTabPressKey = &TKTabPressKey;
 
 static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
   if (!view) return;
@@ -1352,6 +1445,172 @@ static UIColor *TKGradientColour(CGSize size) {
                : TKSettings.shared.accentColor;
 }
 
+
+// ------------------------------------------------------------- comment tools
+// Highlight comments containing the user's words (accent background) and
+// blank comments containing hide words. Defensive cell scan by class-name
+// fragment + label text; originals restored when lists empty/off.
+static void TKApplyCommentTools(UIView *view) {
+  BOOL isCell = [view isKindOfClass:UITableViewCell.class] ||
+                [view isKindOfClass:UICollectionViewCell.class];
+  if (!isCell) return;
+  if (!TKClassContains(view, @[@"Comment"])) return;
+  NSArray<NSString *> *highlight = TKWordList(@"tokify.commentKeywords");
+  NSArray<NSString *> *hide = TKWordList(@"tokify.commentHideWords");
+  if (!highlight.count && !hide.count) {
+    TKSetHiddenByTokify(view, NO);
+    UIColor *orig = objc_getAssociatedObject(view, TKCommentBgKey);
+    if (orig) view.backgroundColor = orig == (id)NSNull.null ? nil : orig;
+    return;
+  }
+  NSMutableString *text = [NSMutableString string];
+  TKWalk(view, 0, ^(UIView *sub) {
+    if ([sub isKindOfClass:UILabel.class] && ((UILabel *)sub).text.length)
+      [text appendFormat:@" %@ ", ((UILabel *)sub).text];
+  });
+  NSString *haystack = text.lowercaseString;
+  BOOL shouldHide = NO;
+  for (NSString *word in hide)
+    if ([haystack containsString:word]) { shouldHide = YES; break; }
+  TKSetHiddenByTokify(view, shouldHide);
+  if (shouldHide) return;
+  BOOL shouldHighlight = NO;
+  for (NSString *word in highlight)
+    if ([haystack containsString:word]) { shouldHighlight = YES; break; }
+  if (!objc_getAssociatedObject(view, TKCommentBgKey))
+    objc_setAssociatedObject(view, TKCommentBgKey,
+        view.backgroundColor ?: NSNull.null,
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (shouldHighlight) {
+    view.backgroundColor =
+        [TKSettings.shared.accentColor colorWithAlphaComponent:0.18];
+  } else {
+    UIColor *orig = objc_getAssociatedObject(view, TKCommentBgKey);
+    view.backgroundColor = orig == (id)NSNull.null ? nil : orig;
+  }
+}
+
+// -------------------------------------------------------------- profile grid
+// Columns / thumbnail shape on profile collection views only. Scoped by
+// class-name fragments and cell height so the full-screen feed paging
+// layout is never touched; original itemSize restored on Default. If
+// TikTok's delegate sizes cells itself, itemSize is ignored and this
+// no-ops rather than fighting it.
+static void TKApplyProfileGrid(UIView *view, UIWindow *window) {
+  if (![view isKindOfClass:UICollectionView.class]) return;
+  UICollectionView *collection = (UICollectionView *)view;
+  if (![collection.collectionViewLayout
+          isKindOfClass:UICollectionViewFlowLayout.class]) return;
+  BOOL profileContext =
+      TKClassContains(view, @[@"Profile", @"UserPage", @"UserVideo",
+                              @"AwemeList", @"PostList"]) ||
+      TKAncestorClassContains(view, @[@"Profile", @"UserPage"]);
+  if (!profileContext) return;
+  if (collection.bounds.size.height > window.bounds.size.height * 0.92 &&
+      collection.bounds.size.width >= window.bounds.size.width - 1)
+    return; // full-screen: that is the feed, never restyle it
+  UICollectionViewFlowLayout *layout =
+      (UICollectionViewFlowLayout *)collection.collectionViewLayout;
+  NSString *columnsChoice = TKPick(@"appearance.profileColumns");
+  NSString *thumbChoice = TKPick(@"appearance.profileThumb");
+  NSInteger columns = [columnsChoice integerValue];
+  if (!objc_getAssociatedObject(collection, TKGridOrigKey))
+    objc_setAssociatedObject(collection, TKGridOrigKey,
+        @[@(layout.itemSize.width), @(layout.itemSize.height)],
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSArray *orig = objc_getAssociatedObject(collection, TKGridOrigKey);
+  CGSize target;
+  if (columns <= 0 && [thumbChoice isEqualToString:@"Default"]) {
+    target = CGSizeMake([orig[0] doubleValue], [orig[1] doubleValue]);
+  } else {
+    NSInteger cols = columns > 0 ? columns : 3;
+    CGFloat spacing = layout.minimumInteritemSpacing;
+    CGFloat insets = layout.sectionInset.left + layout.sectionInset.right;
+    CGFloat width = (collection.bounds.size.width - insets -
+                     spacing * (cols - 1)) / cols;
+    if (width < 40) return;
+    CGFloat height = [thumbChoice isEqualToString:@"Tall"] ? width * 4.0 / 3.0
+                                                           : width;
+    target = CGSizeMake(width, height);
+  }
+  if (fabs(layout.itemSize.width - target.width) > 1 ||
+      fabs(layout.itemSize.height - target.height) > 1) {
+    layout.itemSize = target;
+    [layout invalidateLayout];
+  }
+}
+
+// ---------------------------------------------------------------- bookmarks
+// Save the on-screen video: caption matched against model-learned info.
+// A canonical link is built only from real model id + author; otherwise
+// author + caption are saved and the menu says the link is unavailable.
+// Links only, never a download.
+static void TKBookmarkCurrent(void) {
+  UIWindow *window = TKAppWindow();
+  if (!window) return;
+  __block NSString *author = nil;
+  __block NSString *caption = nil;
+  TKWalk(window, 0, ^(UIView *view) {
+    if (caption) return;
+    if (!TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar"]))
+      return;
+    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+    TKWalk(view, 0, ^(UIView *sub) {
+      if ([sub isKindOfClass:UILabel.class] &&
+          ((UILabel *)sub).text.length > 1)
+        [labels addObject:(UILabel *)sub];
+    });
+    if (labels.count) {
+      author = [[labels[0].text
+          stringByReplacingOccurrencesOfString:@"@" withString:@""]
+          lowercaseString];
+      // Strip Tokify's badge/date suffixes from the saved author.
+      NSRegularExpression *suffix = [NSRegularExpression
+          regularExpressionWithPattern:
+              @"( \\u2713)?( \\u00b7 (just now|\\d+(m|h|d|mo|y) ago))?$"
+          options:0 error:nil];
+      author = [suffix stringByReplacingMatchesInString:author options:0
+          range:NSMakeRange(0, author.length) withTemplate:@""];
+    }
+    for (UILabel *label in labels)
+      if (label.text.length > 12) { caption = label.text; break; }
+    if (!caption && labels.count > 1) caption = labels[1].text;
+  });
+  NSDictionary *info = caption ? TKVideoByCaption[caption] : nil;
+  NSMutableDictionary *bookmark = [NSMutableDictionary dictionary];
+  bookmark[@"author"] = info[@"author"] ?: author ?: @"";
+  bookmark[@"caption"] = info[@"caption"] ?: caption ?: @"";
+  if (info[@"link"]) bookmark[@"link"] = info[@"link"];
+  bookmark[@"savedAt"] = @(NSDate.date.timeIntervalSince1970);
+  if (![bookmark[@"author"] length] && ![bookmark[@"caption"] length]) {
+    TKToast(@"Nothing to bookmark here");
+    return;
+  }
+  [TKSettings.shared addBookmark:bookmark];
+  TKToast(info[@"link"] ? @"Bookmarked" : @"Bookmarked (no link found)");
+}
+
+// ---------------------------------------------------------- screenshot mode
+static void TKSetScreenshotMode(BOOL on) {
+  if (TKScreenshotOn == on) return;
+  TKScreenshotOn = on;
+  NSInteger token = ++TKScreenshotToken;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.screenshotMode" object:@(on)];
+  TKToast(on ? @"Screenshot mode — two-finger tap to exit"
+             : @"Screenshot mode off");
+  TKFeaturesApply();
+  TKUpdateProgress();
+  if (on) {
+    // Safety: never stay hidden. Auto-restore after 30 seconds.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+      if (TKScreenshotOn && token == TKScreenshotToken)
+        TKSetScreenshotMode(NO);
+    });
+  }
+}
+
 // ------------------------------------------------------------------- apply
 
 static BOOL TKCleanSessionOn;
@@ -1360,11 +1619,12 @@ void TKFeaturesApply(void) {
   UIWindow *window = TKAppWindow();
   if (!window) return;
   TKApplyTabBar();
+  TKInstallProfileTabPress();
   TKWatchFeedScroll();
 
-  BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn;
-  BOOL hideCaption = TKOn(@"hide.hideCaption") || TKCleanSessionOn;
-  BOOL hideTabs = TKOn(@"hide.hideTabs") || TKCleanSessionOn;
+  BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn || TKScreenshotOn;
+  BOOL hideCaption = TKOn(@"hide.hideCaption") || TKCleanSessionOn || TKScreenshotOn;
+  BOOL hideTabs = TKOn(@"hide.hideTabs") || TKCleanSessionOn || TKScreenshotOn;
   BOOL hideLive = TKOn(@"feed.hideLive");
   BOOL hideSuggested = TKOn(@"feed.hideSuggested");
   BOOL streamer = TKOn(@"privacy.streamer");
@@ -1378,8 +1638,12 @@ void TKFeaturesApply(void) {
   BOOL nameBadge = TKOn(@"myname.nameBadge");
   CGFloat windowHeight = window.bounds.size.height;
 
+  // Screenshot mode also hides the tab bar itself (restored on exit).
+  if (TKTabController) TKSetHiddenByTokify(TKTabController.tabBar, TKScreenshotOn);
   TKWalk(window, 0, ^(UIView *view) {
     if (TKIsTokifyView(view)) return;
+    TKApplyCommentTools(view);
+    TKApplyProfileGrid(view, window);
     // Right rail (like / comment / share stack)
     if (TKClassContains(view, @[@"RightInteraction", @"FeedRightStack"])) {
       TKSetHiddenByTokify(view, hideRail);
@@ -1585,14 +1849,17 @@ void TKFeaturesApply(void) {
   AVPlayer *player = TKCurrentPlayer;
   if (TKOn(@"playback.seekGestures") && player.currentItem &&
       (point.x < width * 0.35 || point.x > width * 0.65)) {
-    double delta = point.x < width * 0.35 ? -10 : 10;
+    double amount = [TKPick(@"playback.seekAmount") doubleValue];
+    if (amount <= 0) amount = 10;
+    double delta = point.x < width * 0.35 ? -amount : amount;
     double now = CMTimeGetSeconds(player.currentItem.currentTime);
     double duration = CMTimeGetSeconds(player.currentItem.duration);
     double target = MAX(0, isfinite(duration) ? MIN(duration - 0.2, now + delta)
                                               : now + delta);
     [player seekToTime:CMTimeMakeWithSeconds(target, NSEC_PER_SEC)
        toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
-    TKToast(delta < 0 ? @"-10s" : @"+10s");
+    TKToast([NSString stringWithFormat:@"%@%ds", delta < 0 ? @"-" : @"+",
+             (int)amount]);
     return;
   }
   NSString *animation = TKPick(@"fun.likeAnim");
@@ -1638,6 +1905,24 @@ void TKFeaturesApply(void) {
   volumeSlider.value = MAX(0, MIN(1, volumeSlider.value - move.y / 300.0));
   [gesture setTranslation:CGPointZero inView:window];
 }
+- (void)twoFingerTap:(UITapGestureRecognizer *)gesture {
+  // Exit screenshot mode first; otherwise this may be the menu opener.
+  if (TKScreenshotOn) { TKSetScreenshotMode(NO); return; }
+  if ([TKPick(@"features.openGesture") isEqualToString:@"Two-finger tap"])
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:@"tokify.openMenu" object:nil];
+}
+- (void)fourFingerTap:(UITapGestureRecognizer *)gesture {
+  if (!TKOn(@"hide.screenshotMode")) return;
+  TKSetScreenshotMode(!TKScreenshotOn);
+}
+- (void)profileTabPress:(UILongPressGestureRecognizer *)gesture {
+  if (gesture.state != UIGestureRecognizerStateBegan) return;
+  if (![TKPick(@"features.openGesture")
+          isEqualToString:@"Long-press profile tab"]) return;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.openMenu" object:nil];
+}
 - (void)cleanMode:(UILongPressGestureRecognizer *)gesture {
   if (gesture.state != UIGestureRecognizerStateBegan) return;
   if (!TKOn(@"hide.cleanMode")) return;
@@ -1680,7 +1965,57 @@ static void TKInstallGestures(void) {
   clean.cancelsTouchesInView = NO;
   clean.delegate = target;
   [window addGestureRecognizer:clean];
+  UITapGestureRecognizer *twoFinger = [[UITapGestureRecognizer alloc]
+      initWithTarget:target action:@selector(twoFingerTap:)];
+  twoFinger.numberOfTouchesRequired = 2;
+  twoFinger.cancelsTouchesInView = NO;
+  twoFinger.delegate = target;
+  [window addGestureRecognizer:twoFinger];
+  UITapGestureRecognizer *fourFinger = [[UITapGestureRecognizer alloc]
+      initWithTarget:target action:@selector(fourFingerTap:)];
+  fourFinger.numberOfTouchesRequired = 4;
+  fourFinger.cancelsTouchesInView = NO;
+  fourFinger.delegate = target;
+  [window addGestureRecognizer:fourFinger];
 }
+
+// Long-press on the profile (last) tab button, when that opener is
+// chosen. Attached once per tab bar; the handler checks the setting.
+static void TKInstallProfileTabPress(void) {
+  if (!TKTabController) return;
+  NSMutableArray<UIView *> *buttons = [NSMutableArray array];
+  TKWalk(TKTabController.tabBar, 0, ^(UIView *view) {
+    if ([NSStringFromClass(view.class) containsString:@"TabBarButton"])
+      [buttons addObject:view];
+  });
+  UIView *profile = buttons.lastObject;
+  if (!profile || objc_getAssociatedObject(profile, TKTabPressKey)) return;
+  objc_setAssociatedObject(profile, TKTabPressKey, @YES,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  static TKGestureTarget *target;
+  if (!target) target = [TKGestureTarget new];
+  UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc]
+      initWithTarget:target action:@selector(profileTabPress:)];
+  press.minimumPressDuration = 0.6;
+  press.cancelsTouchesInView = NO;
+  press.delegate = target;
+  [profile addGestureRecognizer:press];
+}
+
+// Shake to open: motionEnded rides the responder chain to the window.
+@interface UIWindow (TKShake)
+- (void)tk_motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event;
+@end
+@implementation UIWindow (TKShake)
+- (void)tk_motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event {
+  [self tk_motionEnded:motion withEvent:event];
+  if (motion == UIEventSubtypeMotionShake &&
+      [TKPick(@"features.openGesture") isEqualToString:@"Shake"] &&
+      self.windowLevel == UIWindowLevelNormal)
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:@"tokify.openMenu" object:nil];
+}
+@end
 
 // ------------------------------------------------------------------ install
 
@@ -1726,6 +2061,8 @@ void TKFeaturesInstall(void) {
               @selector(tk_didMoveToWindow), NO);
     TKSwizzle(UIScrollView.class, @selector(setContentOffset:),
               @selector(tk_setContentOffset:), NO);
+    TKSwizzle(UIWindow.class, @selector(motionEnded:withEvent:),
+              @selector(tk_motionEnded:withEvent:), NO);
 
     // Feed response models, only where the class exists in this build.
     for (NSString *name in @[@"AWEAwemeResponseModel",
@@ -1750,7 +2087,22 @@ void TKFeaturesInstall(void) {
       AVPlayer *player = TKCurrentPlayer;
       if (player && player.rate > 0) player.rate = TKDesiredRate();
       TKApplyUploadReminder(YES);
+      if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
+        TKSetScreenshotMode(NO);
       TKFeaturesApply();
+      TKUpdateProgress();
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"tokify.startScreenshot"
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKSetScreenshotMode(YES);
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationWillResignActiveNotification
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      [TKSettings.shared statsSessionEnded];
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
@@ -1758,6 +2110,7 @@ void TKFeaturesInstall(void) {
                 usingBlock:^(NSNotification *note) {
       TKInstallGestures();
       TKApplyUploadReminder(NO);
+      [TKSettings.shared statsSessionStarted];
       TKFeaturesApply();
     }];
   });

@@ -4,7 +4,7 @@
 #import "TKFeatures.h"
 #import "TKSettings.h"
 
-// Tokify entry point. Clean-built: no third-party tweak code. Beta 3 wires
+// Tokify entry point. Clean-built: no third-party tweak code. Beta 4 wires
 // the TikTok-internal features through TKFeatures (defensive runtime
 // discovery, silent no-op when a target is absent); see README for the
 // honest wired vs stored-only list.
@@ -31,6 +31,12 @@ static UIButton *TKFloatingButton;
 static BOOL TKButtonHiddenForSession;
 static BOOL TKUnlockedThisForeground;
 static NSTimer *TKSleepTimer;
+static NSTimer *TKAutoHideTimer;
+static BOOL TKButtonAutoHidden;
+static BOOL TKCleanModeOn;
+static BOOL TKScreenshotModeOn;
+static void TKRefreshButtonVisibility(void);
+static void TKScheduleAutoHide(void);
 
 static UIViewController *TKTopViewController(void) {
   UIViewController *vc = TKMenuWindow.rootViewController;
@@ -106,6 +112,14 @@ static void TKPresentMenu(void) {
 @end
 @implementation TKButtonTarget
 - (void)tap {
+  if (TKButtonAutoHidden) {
+    // Edge tap on the faded button brings it back; next tap opens.
+    TKButtonAutoHidden = NO;
+    TKRefreshButtonVisibility();
+    TKScheduleAutoHide();
+    return;
+  }
+  TKScheduleAutoHide();
   if ([TKSettings.shared boolForKey:@"animations.haptics"])
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
   TKPresentMenu();
@@ -115,7 +129,12 @@ static void TKPresentMenu(void) {
   TKFloatingButton.center = CGPointMake(TKFloatingButton.center.x + move.x,
                                         TKFloatingButton.center.y + move.y);
   [gesture setTranslation:CGPointZero inView:TKButtonWindow];
+  if (gesture.state == UIGestureRecognizerStateBegan) {
+    TKButtonAutoHidden = NO;
+    TKRefreshButtonVisibility();
+  }
   if (gesture.state == UIGestureRecognizerStateEnded) {
+    TKScheduleAutoHide();
     CGRect bounds = TKButtonWindow.bounds;
     CGFloat x = TKFloatingButton.center.x < bounds.size.width / 2 ? 40 : bounds.size.width - 40;
     CGFloat y = MAX(90, MIN(bounds.size.height - 110, TKFloatingButton.center.y));
@@ -177,6 +196,40 @@ static void TKInstallFloatingButton(void) {
   [vc.view addSubview:TKFloatingButton];
   TKButtonWindow.touchView = TKFloatingButton;
   TKButtonWindow.hidden = NO;
+  TKRefreshButtonVisibility();
+  TKScheduleAutoHide();
+}
+
+// Floating button visibility (beta 4): a non-button open gesture hides
+// it, clean/screenshot mode hide it, auto-hide fades it to the edge
+// (tap the faded edge button to bring it back).
+static void TKRefreshButtonVisibility(void) {
+  if (!TKButtonWindow) return;
+  BOOL gestureOpener = ![[TKSettings.shared
+      stringForKey:@"features.openGesture"]
+      isEqualToString:@"Floating button"];
+  TKButtonWindow.hidden = TKButtonHiddenForSession || gestureOpener ||
+                          TKCleanModeOn || TKScreenshotModeOn;
+  TKFloatingButton.alpha = TKButtonAutoHidden ? 0.18 : 1.0;
+}
+static void TKScheduleAutoHide(void) {
+  [TKAutoHideTimer invalidate];
+  TKAutoHideTimer = nil;
+  NSInteger seconds = [[TKSettings.shared
+      stringForKey:@"features.autoHideButton"] integerValue];
+  if (seconds <= 0) {
+    if (TKButtonAutoHidden) {
+      TKButtonAutoHidden = NO;
+      TKRefreshButtonVisibility();
+    }
+    return;
+  }
+  TKAutoHideTimer = [NSTimer scheduledTimerWithTimeInterval:seconds
+                                                     repeats:NO
+                                                       block:^(NSTimer *timer) {
+    TKButtonAutoHidden = YES;
+    TKRefreshButtonVisibility();
+  }];
 }
 
 static void TKArmSleepTimer(void) {
@@ -226,7 +279,36 @@ static void TKAuthenticateIfNeeded(void) {
         addObserverForName:@"tokify.cleanMode"
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
-      TKButtonWindow.hidden = [note.object boolValue] || TKButtonHiddenForSession;
+      TKCleanModeOn = [note.object boolValue];
+      TKRefreshButtonVisibility();
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"tokify.screenshotMode"
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKScreenshotModeOn = [note.object boolValue];
+      if (TKScreenshotModeOn && TKMenuWindow) {
+        TKMenuWindow.hidden = YES;
+        TKMenuWindow = nil;
+      }
+      TKRefreshButtonVisibility();
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"tokify.openMenu"
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKButtonAutoHidden = NO;
+      TKRefreshButtonVisibility();
+      TKScheduleAutoHide();
+      TKPresentMenu();
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"tokify.settingsChanged"
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKButtonAutoHidden = NO;
+      TKRefreshButtonVisibility();
+      TKScheduleAutoHide();
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
