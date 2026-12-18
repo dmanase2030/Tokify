@@ -49,6 +49,11 @@ BOOL TKFeaturesSafeMode(void) { return TKSafeMode; }
 // stage. First launch of a new Tokify version pauses stages 2-4 until
 // the menu is opened once or 30s of stable runtime, whichever first.
 static NSInteger TKStage;
+static NSInteger TKHooksInstalled;
+static NSInteger TKHooksSkipped;
+static NSInteger TKFeedListsSeen;
+static NSInteger TKApplyCount;
+static BOOL TKPlayerSeen;
 static BOOL TKUpdateLaunch;
 static BOOL TKUpdatePaused;
 static BOOL TKUpdateAnnounced;
@@ -139,6 +144,7 @@ static void TKRefreshCurrentVideo(void);
 static void TKUpdateOverlay(void);
 static void TKInstallProfileTabPress(void);
 static void TKInjectSettingsEntry(UIViewController *vc);
+static void TKInjectSideDrawerEntry(UIViewController *vc);
 
 static BOOL TKIsTokifyView(UIView *view) {
   // Our own windows sit above UIWindowLevelNormal; never restyle them.
@@ -230,11 +236,13 @@ static BOOL TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
   Method b = classMethod ? class_getClassMethod(cls, replacement)
                          : class_getInstanceMethod(cls, replacement);
   if (!a || !b) {
+    TKHooksSkipped++;
     NSLog(@"[Tokify] hook skipped (missing method): %@ %@",
           NSStringFromClass(cls), NSStringFromSelector(original));
     return NO;
   }
   if (method_getNumberOfArguments(a) != method_getNumberOfArguments(b)) {
+    TKHooksSkipped++;
     NSLog(@"[Tokify] hook skipped (arg count): %@ %@",
           NSStringFromClass(cls), NSStringFromSelector(original));
     return NO;
@@ -253,6 +261,7 @@ static BOOL TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
       typesOK = ta[0] == tb[0];
     }
     if (!typesOK) {
+      TKHooksSkipped++;
       NSLog(@"[Tokify] hook skipped (type mismatch): %@ %@",
             NSStringFromClass(cls), NSStringFromSelector(original));
       return NO;
@@ -278,6 +287,7 @@ static BOOL TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
     class_replaceMethod(target, replacement,
                         replaced ?: originalIMP, method_getTypeEncoding(a));
   }
+  TKHooksInstalled++;
   NSLog(@"[Tokify] hook installed: %@ %@",
         NSStringFromClass(cls), NSStringFromSelector(original));
   return YES;
@@ -589,6 +599,7 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
 @end
 @implementation NSObject (TKFeedFilter)
 - (void)tk_setAwemeList:(id)list {
+  TKFeedListsSeen++;
   id filtered = list;
   @try { filtered = TKFilterAwemeList(list); }
   @catch (NSException *e) {
@@ -855,6 +866,7 @@ static void TKWatchPlayer(AVPlayer *player) {
 @implementation AVPlayer (TKPlayback)
 - (void)tk_play {
   TKCurrentPlayer = self;
+  TKPlayerSeen = YES;
   TKGuarded(@"watchPlayer", ^{ TKWatchPlayer(self); });
   static const void *mutedKey = &mutedKey;
   if (TKOn(@"playback.startMuted") &&
@@ -1100,6 +1112,13 @@ static BOOL TKBypassConfirm;
     __weak UIViewController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
       TKGuarded(@"settingsEntry", ^{ TKInjectSettingsEntry(weakSelf); });
+      TKGuarded(@"sideDrawerEntry", ^{ TKInjectSideDrawerEntry(weakSelf); });
+      // Drawer rows may only exist after its slide-in animation.
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        TKGuarded(@"sideDrawerEntryRetry",
+                  ^{ TKInjectSideDrawerEntry(weakSelf); });
+      });
     });
   }
   if (TKSafeMode || TKUpdatePaused || TKStage < 3) return;
@@ -2298,6 +2317,7 @@ static BOOL TKCleanSessionOn;
 void TKFeaturesApply(void) {
   if (TKSafeMode || TKUpdatePaused) return; // button + menu only
   if (TKStage < 3) return; // walks are stage 3
+  TKApplyCount++;
   UIWindow *window = TKAppWindow();
   if (!window) return;
   TKGuarded(@"applyTabBar", ^{ TKApplyTabBar(); });
@@ -2965,6 +2985,170 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
   objc_setAssociatedObject(vc.view, TKSettingsEntryKey, pill,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   NSLog(@"[Tokify] settings entry injected via pill into %@", name);
+}
+
+
+// ------------------------------------------------- TikTok side drawer entry
+// Dieu 2026-12-18: "put menu on here too side" — the profile hamburger
+// drawer (Balance / Activity center / Offline videos / Your QR code /
+// TikTok Studio / Settings and privacy). Same toggle as the Settings
+// card. Detection by those row labels together (or drawer-ish class
+// name plus a label); row injected below "Settings and privacy" inside
+// the drawer's scroll content so it positions naturally and never
+// covers existing rows. Idempotent, guarded, logged.
+static const void *TKDrawerEntryKey = &TKDrawerEntryKey;
+
+static UILabel *TKFindLabel(UIView *root, NSString *text, NSInteger *budget) {
+  if (!root || *budget <= 0) return nil;
+  (*budget)--;
+  if ([root isKindOfClass:UILabel.class] &&
+      [((UILabel *)root).text isEqualToString:text])
+    return (UILabel *)root;
+  for (UIView *sub in [root.subviews copy]) {
+    UILabel *found = TKFindLabel(sub, text, budget);
+    if (found) return found;
+  }
+  return nil;
+}
+
+static UIScrollView *TKFindScroll(UIView *view, int depth) {
+  if (!view || depth > 8) return nil;
+  if ([view isKindOfClass:UIScrollView.class] &&
+      ![view isKindOfClass:UITableView.class] &&
+      ![view isKindOfClass:UICollectionView.class])
+    return (UIScrollView *)view;
+  for (UIView *sub in [view.subviews copy]) {
+    UIScrollView *found = TKFindScroll(sub, depth + 1);
+    if (found) return found;
+  }
+  return nil;
+}
+
+static void TKRemoveSideDrawerEntry(UIViewController *vc) {
+  UIView *entry = objc_getAssociatedObject(vc.view, TKDrawerEntryKey);
+  if (!entry) return;
+  [entry removeFromSuperview];
+  objc_setAssociatedObject(vc.view, TKDrawerEntryKey, nil,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSLog(@"[Tokify] side drawer entry removed");
+}
+
+static void TKInjectSideDrawerEntry(UIViewController *vc) {
+  if (!vc || !vc.view.window) return;
+  NSString *name = NSStringFromClass(vc.class);
+  if ([name hasPrefix:@"TK"]) return;
+  if (!TKOn(@"features.settingsEntry")) {
+    TKRemoveSideDrawerEntry(vc);
+    return;
+  }
+  if (objc_getAssociatedObject(vc.view, TKDrawerEntryKey)) return;
+
+  // Known drawer row labels; need the core trio, or a drawer-ish class
+  // name plus at least two of them. The Settings page itself does not
+  // carry Balance/Activity center, so the two entries never collide.
+  NSArray<NSString *> *labels = @[@"Balance", @"Activity center",
+      @"Settings and privacy", @"Offline videos", @"Your QR code",
+      @"TikTok Studio"];
+  NSMutableDictionary<NSString *, UILabel *> *found =
+      [NSMutableDictionary dictionary];
+  for (NSString *label in labels) {
+    NSInteger budget = 6000;
+    UILabel *hit = TKFindLabel(vc.view, label, &budget);
+    if (hit) found[label] = hit;
+  }
+  BOOL core = found[@"Balance"] && found[@"Activity center"] &&
+              found[@"Settings and privacy"];
+  BOOL drawerClass = NO;
+  for (NSString *fragment in @[@"Drawer", @"SideMenu", @"ProfileMenu",
+                               @"Hamburger", @"MorePanel"])
+    if ([name containsString:fragment]) drawerClass = YES;
+  if (!core && !(drawerClass && found.count >= 2 &&
+                 found[@"Settings and privacy"])) {
+    return; // not the drawer; stay silent, this runs on every VC
+  }
+
+  UILabel *anchor = found[@"Settings and privacy"];
+  UIView *host = TKFindScroll(vc.view, 0) ?: vc.view;
+  // Anchor row = the label's ancestor directly under the host content,
+  // so the Tokify row lands right below "Settings and privacy".
+  CGRect anchorFrame = [anchor convertRect:anchor.bounds toView:host];
+  CGFloat rowY = CGRectGetMaxY(anchorFrame) + 14;
+  CGFloat rowX = MAX(16, CGRectGetMinX(anchorFrame) - 44);
+  CGFloat rowWidth = host.bounds.size.width - rowX - 16;
+  if (rowWidth < 160) {
+    NSLog(@"[Tokify] side drawer entry skipped: drawer too narrow");
+    return;
+  }
+
+  UIButton *row = [UIButton buttonWithType:UIButtonTypeCustom];
+  row.frame = CGRectMake(rowX, rowY, rowWidth, 52);
+  row.accessibilityLabel = @"Tokify mod menu";
+  UIImageView *badge = [[UIImageView alloc] initWithImage:TKScallopBadge(30)];
+  badge.frame = CGRectMake(0, 11, 30, 30);
+  badge.contentMode = UIViewContentModeScaleAspectFit;
+  badge.userInteractionEnabled = NO;
+  [row addSubview:badge];
+  UILabel *title = [[UILabel alloc] initWithFrame:
+      CGRectMake(44, 0, rowWidth - 76, 52)];
+  title.text = @"Tokify";
+  title.font = anchor.font ?: [UIFont systemFontOfSize:17
+                                                 weight:UIFontWeightSemibold];
+  title.textColor = anchor.textColor ?: UIColor.labelColor;
+  title.userInteractionEnabled = NO;
+  [row addSubview:title];
+  UIImageView *chevron = [[UIImageView alloc] initWithImage:
+      [UIImage systemImageNamed:@"chevron.right"
+          withConfiguration:[UIImageSymbolConfiguration
+              configurationWithPointSize:13
+                                  weight:UIImageSymbolWeightSemibold]]];
+  chevron.frame = CGRectMake(rowWidth - 22, 17, 12, 18);
+  chevron.contentMode = UIViewContentModeScaleAspectFit;
+  chevron.tintColor = [UIColor colorWithWhite:0.55 alpha:1];
+  chevron.userInteractionEnabled = NO;
+  [row addSubview:chevron];
+  [row addTarget:TKSettingsTarget() action:@selector(openTokify)
+      forControlEvents:UIControlEventTouchUpInside];
+
+  [host addSubview:row];
+  [host bringSubviewToFront:row];
+  if ([host isKindOfClass:UIScrollView.class]) {
+    UIScrollView *scroll = (UIScrollView *)host;
+    CGFloat needed = CGRectGetMaxY(row.frame) + 24;
+    if (scroll.contentSize.height < needed)
+      scroll.contentSize = CGSizeMake(scroll.contentSize.width, needed);
+  }
+  objc_setAssociatedObject(vc.view, TKDrawerEntryKey, row,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSLog(@"[Tokify] side drawer entry injected into %@", name);
+}
+
+NSString *TKFeaturesDiagnostics(void) {
+  NSMutableString *out = [NSMutableString string];
+  [out appendFormat:@"Tokify %@\n", TKSettings.versionLabel];
+  [out appendFormat:@"Stage reached: %ld of 4%@\n", (long)TKStage,
+      TKStage >= 4 ? @" (all features staged in)"
+                   : @" (features still staging in)"];
+  [out appendFormat:@"Safe mode: %@\n", TKSafeMode ? @"ON (features paused)"
+                                                    : @"off"];
+  [out appendFormat:@"Update pause: %@\n",
+      TKUpdatePaused ? @"ON (open menu or wait 30s)" : @"off"];
+  [out appendFormat:@"Hooks installed: %ld, skipped: %ld\n",
+      (long)TKHooksInstalled, (long)TKHooksSkipped];
+  [out appendFormat:@"Feed lists seen: %ld\n", (long)TKFeedListsSeen];
+  [out appendFormat:@"Video player seen: %@\n",
+      TKPlayerSeen ? @"yes" : @"not yet"];
+  [out appendFormat:@"Feature apply runs: %ld\n", (long)TKApplyCount];
+  [out appendFormat:@"Tab bar found: %@\n",
+      TKTabController ? @"yes" : @"not yet"];
+  [out appendFormat:@"Shop tab: %@\n",
+      !TKOn(@"feed.hideShop") ? @"Hide Shop is off"
+      : TKRemovedShopVC ? @"removed by Tokify"
+                        : @"still there (skipped or not found)"];
+  [out appendFormat:@"Progress bar: %@\n",
+      !TKOn(@"features.progressBar") ? @"off"
+      : TKPlayerSeen ? @"on, player seen"
+                     : @"on, waiting for a playing video"];
+  return out;
 }
 
 // ------------------------------------------------------------------ install
