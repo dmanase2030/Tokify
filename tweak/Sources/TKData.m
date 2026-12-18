@@ -63,7 +63,7 @@
       @{@"id":@"feed",@"title":@"Feed",@"desc":@"filters, LIVE, Shop, comments",@"icon":@"square.3.layers.3d",@"isNew":@NO,@"sub":@"What shows in your feed, and how comments look.",@"rows":@[
         @{@"key":@"hideLive",@"title":@"Hide LIVE",@"desc":@"Remove LIVE streams from the feed where detected",@"icon":@"dot.radiowaves.left.and.right",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"hideShop",@"title":@"Hide Shop",@"desc":@"Remove the Shop tab and product cards where detected",@"icon":@"bag",@"type":@"t",@"default":@YES,@"options":@[]},
-        @{@"key":@"hideSuggested",@"title":@"Hide suggested accounts",@"desc":@"Remove suggested-account cards from the feed"people you may know\" cards",@"icon":@"person.badge.plus",@"type":@"t",@"default":@NO,@"options":@[]},
+        @{@"key":@"hideSuggested",@"title":@"Hide suggested accounts",@"desc":@"Remove suggested-account and \"people you may know\" cards from the feed",@"icon":@"person.badge.plus",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"keywordFilter",@"title":@"Keyword filter",@"desc":@"Skip videos matching your keyword list",@"icon":@"line.3.horizontal.decrease.circle",@"type":@"p",@"default":@"3 words",@"options":@[@"Off",@"3 words",@"10 words",@"Custom list"]},
         @{@"key":@"keywordList",@"title":@"Keyword list",@"desc":@"Words to filter, comma separated or one per line",@"icon":@"list.bullet",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"translucentComments",@"title":@"Translucent comments",@"desc":@"See the video through the comment sheet",@"icon":@"bubble.left",@"type":@"t",@"default":@YES,@"options":@[]},

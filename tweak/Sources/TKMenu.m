@@ -587,6 +587,179 @@ static UIView *TKLogoTile(CGFloat size) {
 @implementation TKSheetViewController
 - (void)viewDidLoad {
   [super viewDidLoad];
+  self.view.backgroundColor = TKCard();
+  self.modalPresentationStyle = UIModalPresentationPageSheet;
+  if (@available(iOS 15.0, *)) {
+    self.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent,
+                                                  UISheetPresentationControllerDetent.largeDetent];
+    self.sheetPresentationController.prefersGrabberVisible = YES;
+    self.sheetPresentationController.preferredCornerRadius = 32;
+  }
+  _scrollView = [UIScrollView new];
+  _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:_scrollView];
+  _stack = [UIStackView new];
+  _stack.axis = UILayoutConstraintAxisVertical;
+  _stack.spacing = 12;
+  _stack.translatesAutoresizingMaskIntoConstraints = NO;
+  [_scrollView addSubview:_stack];
+  [NSLayoutConstraint activateConstraints:@[
+    [_scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+    [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    [_scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+    [_scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+    [_stack.topAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.topAnchor constant:22],
+    [_stack.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor constant:-28],
+    [_stack.leadingAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.leadingAnchor constant:18],
+    [_stack.trailingAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.trailingAnchor constant:-18],
+  ]];
+}
+- (void)addTitle:(NSString *)title subtitle:(NSString *)subtitle {
+  [self.stack addArrangedSubview:TKLabel(title, 21, UIFontWeightHeavy, TKText())];
+  if (subtitle.length)
+    [self.stack addArrangedSubview:TKLabel(subtitle, 13, UIFontWeightRegular, TKMuted())];
+}
+- (void)addGroup:(NSArray<UIView *> *)rows {
+  UIView *group = [UIView new];
+  group.backgroundColor = [UIColor colorWithWhite:1 alpha:0.035];
+  group.layer.cornerRadius = 28;
+  group.layer.cornerCurve = kCACornerCurveContinuous;
+  group.layer.borderWidth = 1;
+  group.layer.borderColor = TKLine().CGColor;
+  UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:rows];
+  inner.axis = UILayoutConstraintAxisVertical;
+  inner.translatesAutoresizingMaskIntoConstraints = NO;
+  [group addSubview:inner];
+  [NSLayoutConstraint activateConstraints:@[
+    [inner.topAnchor constraintEqualToAnchor:group.topAnchor constant:7],
+    [inner.bottomAnchor constraintEqualToAnchor:group.bottomAnchor constant:-7],
+    [inner.leadingAnchor constraintEqualToAnchor:group.leadingAnchor constant:7],
+    [inner.trailingAnchor constraintEqualToAnchor:group.trailingAnchor constant:-7],
+  ]];
+  [self.stack addArrangedSubview:group];
+}
+- (UIButton *)bigButton:(NSString *)title style:(NSInteger)style {
+  UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+  [button setTitle:title forState:UIControlStateNormal];
+  button.titleLabel.font = TKFont(16.5, UIFontWeightHeavy);
+  if (style == 1) {
+    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    [button setTitleColor:TKText() forState:UIControlStateNormal];
+    button.layer.cornerRadius = 27;
+    button.layer.cornerCurve = kCACornerCurveContinuous;
+    button.clipsToBounds = YES;
+  } else {
+    TKStylePill(button, style == 2 ? [TKSettings colorFromHex:@"#ff6a55"]
+                                   : TKAccent());
+  }
+  [button.heightAnchor constraintEqualToConstant:54].active = YES;
+  [self.stack addArrangedSubview:button];
+  return button;
+}
+@end
+
+// What's New sheet. Start (or swipe-dismiss) marks this version seen.
+@interface TKWhatsNewViewController : TKSheetViewController
+@end
+@implementation TKWhatsNewViewController
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  UIView *logo = TKLogoTile(62);
+  UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[
+    logo,
+    TKLabel(@"What's new in Tokify", 25, UIFontWeightHeavy, TKText()),
+    TKLabel([NSString stringWithFormat:@"version %@", TKSettings.versionLabel],
+            13.5, UIFontWeightRegular, TKMuted()),
+  ]];
+  head.axis = UILayoutConstraintAxisVertical;
+  head.alignment = UIStackViewAlignmentCenter;
+  head.spacing = 8;
+  [self.stack addArrangedSubview:head];
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSDictionary *item in TKSettings.changelog[TKVersion] ?: @[]) {
+    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[
+      TKLabel(item[@"title"], 15, UIFontWeightBold, TKText()),
+      TKLabel(item[@"description"], 12.5, UIFontWeightRegular, TKMuted()),
+    ]];
+    text.axis = UILayoutConstraintAxisVertical;
+    text.spacing = 2;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
+      [[TKBadgeView alloc] initWithSymbol:item[@"icon"] size:46], text]];
+    row.spacing = 13;
+    row.alignment = UIStackViewAlignmentTop;
+    [rows addObject:row];
+  }
+  [self addGroup:rows];
+  UIButton *start = [self bigButton:@"Start" style:0];
+  [start addTarget:self action:@selector(startTapped) forControlEvents:UIControlEventTouchUpInside];
+}
+- (void)markSeen {
+  [NSUserDefaults.standardUserDefaults setObject:TKVersion forKey:@"tokify.whatsNew.seen"];
+}
+- (void)startTapped {
+  [self markSeen];
+  [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+  [super viewDidDisappear:animated];
+  if (self.isBeingDismissed) [self markSeen];
+}
+@end
+
+@interface TKMenuViewController (TKClose)
+- (void)tkCloseMenu;
+@end
+
+@interface TKMenuViewController () <UITextFieldDelegate, UIDocumentPickerDelegate>
+@property (nonatomic, copy, nullable) NSString *sectionID;
+@property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UIStackView *stack;
+@property (nonatomic, strong) NSMutableArray<UIView *> *cards;
+@property (nonatomic, copy) NSString *query;
+@property (nonatomic, strong) UITextField *searchField;
+@property (nonatomic, strong) UIButton *searchClear;
+@property (nonatomic, strong) UIButton *gravityReset;
+@property (nonatomic, strong, readonly, nullable) NSDictionary *section;
+@end
+
+@implementation TKMenuViewController
+
+- (instancetype)initWithSectionID:(nullable NSString *)sectionID {
+  self = [super init];
+  if (self) _sectionID = [sectionID copy];
+  return self;
+}
+
++ (void)presentWhatsNewFrom:(UIViewController *)presenter {
+  if (!presenter || !presenter.view.window ||
+      presenter.presentedViewController) {
+    NSLog(@"[Tokify] What's New skipped: no visible presenter");
+    return;
+  }
+  NSLog(@"[Tokify] presenting What's New");
+  [presenter presentViewController:[TKWhatsNewViewController new] animated:YES completion:nil];
+}
++ (void)presentWhatsNewIfNeededFrom:(UIViewController *)presenter {
+  NSString *seen = [NSUserDefaults.standardUserDefaults stringForKey:@"tokify.whatsNew.seen"];
+  if ([seen isEqualToString:TKVersion]) return;
+  if (!TKSettings.changelog[TKVersion]) return;
+  [self presentWhatsNewFrom:presenter];
+}
+
+- (BOOL)reduceMotion { return [TKSettings.shared boolForKey:@"animations.reduceMotion"]; }
+- (void)haptic {
+  if ([TKSettings.shared boolForKey:@"animations.haptics"])
+    [[[UISelectionFeedbackGenerator alloc] init] selectionChanged];
+}
+
+- (NSDictionary *)section {
+  for (NSDictionary *section in TKData.sections)
+    if ([section[@"id"] isEqualToString:self.sectionID]) return section;
+  return nil;
+}
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
   self.view.backgroundColor = TKBG();
   self.navigationController.navigationBarHidden = YES;
   _cards = [NSMutableArray array];

@@ -7,6 +7,8 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
+static void TKFeaturesScheduleApply(void);
+
 // ---------------------------------------------------------------- settings
 
 static void TKToast(NSString *message);
@@ -46,7 +48,7 @@ static BOOL TKApplyPending;
 static NSInteger TKScheduleGeneration;
 static void TKCountGroup(NSMutableDictionary *table, NSString *group) {
   if (!table || !group) return;
-  table[group] = @(table[group].integerValue + 1);
+  table[group] = @([(NSNumber *)table[group] integerValue] + 1);
 }
 static NSString *TKMarkerPath(void) {
   return [NSHomeDirectory() stringByAppendingPathComponent:
