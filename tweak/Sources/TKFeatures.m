@@ -19,6 +19,8 @@ static BOOL TKScreenshotOn;
 static NSInteger TKScreenshotToken;
 static void TKSetScreenshotMode(BOOL on);
 static void TKBookmarkCurrent(void);
+static void TKRefreshCurrentVideo(void);
+static void TKUpdateOverlay(void);
 static void TKInstallProfileTabPress(void);
 
 static BOOL TKIsTokifyView(UIView *view) {
@@ -145,6 +147,7 @@ static void TKRememberDate(NSString *key, NSNumber *time) {
   if (!TKDateByKey) {
     TKDateByKey = [NSMutableDictionary dictionary];
     TKAmbiguousDates = [NSMutableSet set];
+    TKLastGlobalSpeed = TKPick(@"playback.speed");
   }
   NSNumber *existing = TKDateByKey[key];
   if (existing && llabs(existing.longLongValue - time.longLongValue) > 60) {
@@ -193,6 +196,21 @@ static NSString *TKAwemeID(id aweme) {
   return nil;
 }
 
+static NSNumber *TKAwemeDuration(id aweme) {
+  id video = TKSafeKV(aweme, @"video");
+  for (id source in @[video ?: NSNull.null, aweme]) {
+    if (source == NSNull.null) continue;
+    for (NSString *key in @[@"duration", @"durationSeconds", @"videoDuration"]) {
+      id value = TKSafeKV(source, key);
+      if (![value isKindOfClass:NSNumber.class]) continue;
+      double seconds = [value doubleValue];
+      if (seconds > 3600) seconds /= 1000.0; // milliseconds
+      if (seconds > 0 && seconds < 86400) return @(seconds);
+    }
+  }
+  return nil;
+}
+
 static void TKLearnFromAweme(id aweme) {
   NSString *videoID = TKAwemeID(aweme);
   NSString *author = TKAuthorName(aweme);
@@ -208,6 +226,29 @@ static void TKLearnFromAweme(id aweme) {
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
     if (author) info[@"author"] = author;
     info[@"caption"] = desc;
+    if (videoID) info[@"id"] = videoID;
+    NSNumber *duration = TKAwemeDuration(aweme);
+    if (duration) info[@"duration"] = duration;
+    id learnedStats = TKSafeKV(aweme, @"statistics");
+    if (learnedStats) {
+      NSMutableDictionary *counts = [NSMutableDictionary dictionary];
+      for (NSString *key in @[@"diggCount", @"commentCount", @"shareCount",
+                              @"playCount", @"collectCount"])
+        if ([TKSafeKV(learnedStats, key) isKindOfClass:NSNumber.class])
+          counts[key] = TKSafeKV(learnedStats, key);
+      if (counts.count) info[@"counts"] = counts;
+    }
+    for (NSString *key in @[@"createTime", @"create_time", @"createdAt"]) {
+      id value = TKSafeKV(aweme, key);
+      if ([value isKindOfClass:NSNumber.class]) {
+        double seconds = [value doubleValue];
+        if (seconds > 1e12) seconds /= 1000.0;
+        if (seconds > 1420070400 &&
+            seconds < NSDate.date.timeIntervalSince1970 + 86400)
+          info[@"createTime"] = @((long long)seconds);
+        break;
+      }
+    }
     if (videoID && author)
       info[@"link"] = [NSString stringWithFormat:
           @"https://www.tiktok.com/@%@/video/%@", author, videoID];
@@ -288,6 +329,17 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
   BOOL hideLive = TKOn(@"feed.hideLive");
   BOOL hideSuggested = TKOn(@"feed.hideSuggested");
   NSArray<NSString *> *keywords = TKActiveKeywords();
+  // Beta 5 feed filters. All default off/empty; a model with no
+  // discoverable duration/author/id is never dropped by these.
+  double hideUnder = [TKPick(@"feed.hideUnder") doubleValue];
+  double hideOver = [TKPick(@"feed.hideOver") doubleValue];
+  if (hideOver > 0 && hideOver <= 10) hideOver *= 60; // minutes picker
+  NSMutableSet<NSString *> *blocked = [NSMutableSet set];
+  for (NSString *name in TKWordList(@"tokify.blockedCreators"))
+    [blocked addObject:[name stringByReplacingOccurrencesOfString:@"@"
+                                                         withString:@""]];
+  NSSet<NSString *> *watched = TKOn(@"feed.hideWatched")
+      ? TKSettings.shared.previouslySeenVideoIDs : nil;
   NSMutableArray *kept = [NSMutableArray arrayWithCapacity:list.count];
   for (id aweme in list) {
     TKLearnFromAweme(aweme);
@@ -305,6 +357,26 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
           lowercaseString];
       for (NSString *word in keywords)
         if ([haystack containsString:word]) { drop = YES; break; }
+    }
+    if (!drop && (hideUnder > 0 || hideOver > 0)) {
+      NSNumber *duration = TKAwemeDuration(aweme);
+      if (duration) {
+        if (hideUnder > 0 && duration.doubleValue < hideUnder) drop = YES;
+        if (hideOver > 0 && duration.doubleValue > hideOver) drop = YES;
+      }
+    }
+    if (!drop && blocked.count) {
+      NSString *author = TKAuthorName(aweme);
+      if (author && [blocked containsObject:author]) drop = YES;
+    }
+    if (!drop && watched.count) {
+      NSString *videoID = TKAwemeID(aweme);
+      NSString *desc = TKAwemeDescription(aweme);
+      NSString *fallback = desc ? [NSString stringWithFormat:@"%@\n%@",
+          TKAuthorName(aweme) ?: @"", desc] : nil;
+      if ((videoID && [watched containsObject:videoID]) ||
+          (fallback && [watched containsObject:fallback]))
+        drop = YES;
     }
     if (!drop && hideSuggested) {
       NSString *name = NSStringFromClass([aweme class]);
@@ -335,8 +407,20 @@ static NSTimeInterval TKLastAdvance;
 static id TKTimeObserver;
 static __weak AVPlayer *TKObservedPlayer;
 
+static NSString *TKCurrentAuthor;
+static NSDictionary *TKCurrentInfo;
+static NSString *TKLastGlobalSpeed;
+
 static float TKDesiredRate(void) {
   if (TKHoldSpeedActive && TKOn(@"playback.holdSpeed")) return 2.0f;
+  // Speed memory: a remembered per-creator speed wins over the global
+  // picker, which stays the fallback for everyone else.
+  if (TKOn(@"playback.speedMemory") && TKCurrentAuthor.length) {
+    NSNumber *remembered =
+        [TKSettings.shared speedForCreator:TKCurrentAuthor];
+    if (remembered && remembered.floatValue > 0)
+      return remembered.floatValue;
+  }
   NSString *speed = TKPick(@"playback.speed");
   float rate = [speed floatValue];
   return rate > 0 ? rate : 1.0f;
@@ -356,6 +440,7 @@ static float TKDesiredRate(void) {
 
 static TKBarWindow *TKProgressWindow;
 static UIView *TKProgressTrack;
+static UIView *TKProgressRail;
 static UIView *TKProgressFill;
 static UIButton *TKBookmarkChip;
 
@@ -392,12 +477,13 @@ static void TKEnsureProgressBar(void) {
   TKProgressTrack.autoresizingMask =
       UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
   TKProgressTrack.backgroundColor = UIColor.clearColor;
-  UIView *rail = [[UIView alloc] initWithFrame:CGRectMake(0, 11, bounds.size.width, 3)];
-  rail.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-  rail.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+  TKProgressRail = [[UIView alloc]
+      initWithFrame:CGRectMake(0, 11, bounds.size.width, 3)];
+  TKProgressRail.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+  TKProgressRail.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
   TKProgressFill = [[UIView alloc] initWithFrame:CGRectMake(0, 11, 0, 3)];
   TKProgressFill.backgroundColor = TKSettings.shared.accentColor;
-  [TKProgressTrack addSubview:rail];
+  [TKProgressTrack addSubview:TKProgressRail];
   [TKProgressTrack addSubview:TKProgressFill];
   static TKProgressTarget *target;
   target = [TKProgressTarget new];
@@ -426,7 +512,43 @@ static void TKEnsureProgressBar(void) {
   TKProgressWindow.hidden = YES;
 }
 
+static void TKLayoutProgressBar(void) {
+  if (!TKProgressWindow || !TKProgressTrack) return;
+  CGRect bounds = TKProgressWindow.bounds;
+  NSString *style = TKPick(@"playback.progressStyle");
+  CGFloat height = [style isEqualToString:@"Thick"] ? 7
+                 : [style isEqualToString:@"Glow"] ? 5 : 3;
+  BOOL top = [TKPick(@"playback.progressPosition") isEqualToString:@"Top"];
+  CGFloat y = top ? TKProgressWindow.safeAreaInsets.top + 2
+                  : bounds.size.height - 86;
+  TKProgressTrack.frame = CGRectMake(0, y, bounds.size.width, 18);
+  TKProgressTrack.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+      (top ? UIViewAutoresizingFlexibleBottomMargin
+           : UIViewAutoresizingFlexibleTopMargin);
+  CGFloat railY = (18 - height) / 2;
+  TKProgressRail.frame = CGRectMake(0, railY, bounds.size.width, height);
+  TKProgressRail.layer.cornerRadius = height / 2;
+  CGRect fill = TKProgressFill.frame;
+  fill.origin.y = railY;
+  fill.size.height = height;
+  TKProgressFill.frame = fill;
+  TKProgressFill.layer.cornerRadius = height / 2;
+  UIColor *colour = [TKPick(@"playback.progressColour")
+      isEqualToString:@"White"] ? UIColor.whiteColor
+                                : TKSettings.shared.accentColor;
+  TKProgressFill.backgroundColor = colour;
+  if ([style isEqualToString:@"Glow"]) {
+    TKProgressFill.layer.shadowColor = colour.CGColor;
+    TKProgressFill.layer.shadowRadius = 8;
+    TKProgressFill.layer.shadowOpacity = 0.9;
+    TKProgressFill.layer.shadowOffset = CGSizeZero;
+  } else {
+    TKProgressFill.layer.shadowOpacity = 0;
+  }
+}
+
 static void TKUpdateProgress(void) {
+  TKRefreshCurrentVideo();
   BOOL show = TKOn(@"features.progressBar") && TKCurrentPlayer &&
               TKCurrentPlayer.rate > 0 && !TKScreenshotOn;
   BOOL chip = TKOn(@"features.bookmarkChip") && !TKScreenshotOn &&
@@ -438,7 +560,7 @@ static void TKUpdateProgress(void) {
   TKBookmarkChip.hidden = !chip;
   if (chip) TKBookmarkChip.backgroundColor = TKSettings.shared.accentColor;
   if (!show) return;
-  TKProgressFill.backgroundColor = TKSettings.shared.accentColor;
+  TKLayoutProgressBar();
   AVPlayerItem *item = TKCurrentPlayer.currentItem;
   double duration = item ? CMTimeGetSeconds(item.duration) : 0;
   double now = item ? CMTimeGetSeconds(item.currentTime) : 0;
@@ -946,6 +1068,8 @@ static const void *TKCaptionTapKey = &TKCaptionTapKey;
 static const void *TKCommentBgKey = &TKCommentBgKey;
 static const void *TKGridOrigKey = &TKGridOrigKey;
 static const void *TKTabPressKey = &TKTabPressKey;
+static const void *TKCaptionBlurKey = &TKCaptionBlurKey;
+static const void *TKCaptionOrigBgKey = &TKCaptionOrigBgKey;
 
 static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
   if (!view) return;
@@ -1590,6 +1714,129 @@ static void TKBookmarkCurrent(void) {
   TKToast(info[@"link"] ? @"Bookmarked" : @"Bookmarked (no link found)");
 }
 
+// ------------------------------------------------------ current video info
+// Author/caption read from the on-screen bottom bar, matched against
+// model-learned info. Used by speed memory and the info panel; values
+// are only ever real model/player data, never fabricated.
+static void TKRefreshCurrentVideo(void) {
+  static NSTimeInterval lastRefresh;
+  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+  if (now - lastRefresh < 0.8) return;
+  lastRefresh = now;
+  UIWindow *window = TKAppWindow();
+  if (!window) return;
+  __block NSString *author = nil;
+  __block NSString *caption = nil;
+  TKWalk(window, 0, ^(UIView *view) {
+    if (caption) return;
+    if (!TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar"]))
+      return;
+    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+    TKWalk(view, 0, ^(UIView *sub) {
+      if ([sub isKindOfClass:UILabel.class] &&
+          ((UILabel *)sub).text.length > 1)
+        [labels addObject:(UILabel *)sub];
+    });
+    if (labels.count) {
+      author = [[labels[0].text
+          stringByReplacingOccurrencesOfString:@"@" withString:@""]
+          lowercaseString];
+      NSRegularExpression *suffix = [NSRegularExpression
+          regularExpressionWithPattern:
+              @"( \\u2713)?( \\u00b7 (just now|\\d+(m|h|d|mo|y) ago))?$"
+          options:0 error:nil];
+      author = [suffix stringByReplacingMatchesInString:author options:0
+          range:NSMakeRange(0, author.length) withTemplate:@""];
+    }
+    for (UILabel *label in labels)
+      if (label.text.length > 12) { caption = label.text; break; }
+    if (!caption && labels.count > 1) caption = labels[1].text;
+  });
+  NSDictionary *info = caption ? TKVideoByCaption[caption] : nil;
+  TKCurrentInfo = info;
+  TKCurrentAuthor = info[@"author"] ?: author;
+}
+
+static NSString *TKFormattedCount(NSNumber *value) {
+  if (!value) return @"Unavailable";
+  NSNumberFormatter *formatter = [NSNumberFormatter new];
+  formatter.numberStyle = NSNumberFormatterDecimalStyle;
+  return [formatter stringFromNumber:value] ?: @"Unavailable";
+}
+
+static void TKShowVideoInfo(void) {
+  if (!TKOn(@"features.videoInfo")) return;
+  TKRefreshCurrentVideo();
+  NSDictionary *info = TKCurrentInfo;
+  NSDictionary *counts = info[@"counts"];
+  NSMutableArray<NSString *> *lines = [NSMutableArray array];
+  NSString *author = info[@"author"] ?: TKCurrentAuthor;
+  [lines addObject:[NSString stringWithFormat:@"Author: %@",
+      author.length ? [@"@" stringByAppendingString:author]
+                    : @"Unavailable"]];
+  [lines addObject:[NSString stringWithFormat:@"Caption: %@",
+      info[@"caption"] ?: @"Unavailable"]];
+  NSNumber *stamp = info[@"createTime"];
+  [lines addObject:[NSString stringWithFormat:@"Uploaded: %@",
+      stamp ? TKRelativeDate(stamp) : @"Unavailable"]];
+  double duration = info[@"duration"] ? [info[@"duration"] doubleValue] : 0;
+  AVPlayerItem *item = TKCurrentPlayer.currentItem;
+  if (duration <= 0 && item) {
+    double playerDuration = CMTimeGetSeconds(item.duration);
+    if (isfinite(playerDuration) && playerDuration > 0)
+      duration = playerDuration;
+  }
+  [lines addObject:[NSString stringWithFormat:@"Duration: %@",
+      duration > 0 ? [NSString stringWithFormat:@"%dm %02ds",
+          (int)duration / 60, (int)duration % 60] : @"Unavailable"]];
+  [lines addObject:[NSString stringWithFormat:@"Likes: %@",
+      TKFormattedCount(counts[@"diggCount"])]];
+  [lines addObject:[NSString stringWithFormat:@"Comments: %@",
+      TKFormattedCount(counts[@"commentCount"])]];
+  [lines addObject:[NSString stringWithFormat:@"Shares: %@",
+      TKFormattedCount(counts[@"shareCount"])]];
+  [lines addObject:[NSString stringWithFormat:@"Plays: %@",
+      TKFormattedCount(counts[@"playCount"])]];
+  // Resolution / fps from the real player track, when there is one.
+  NSString *resolution = @"Unavailable";
+  NSString *fps = @"Unavailable";
+  for (AVPlayerItemTrack *track in item.tracks ?: @[]) {
+    AVAssetTrack *assetTrack = track.assetTrack;
+    if (![assetTrack.mediaType isEqualToString:AVMediaTypeVideo]) continue;
+    CGSize size = CGSizeApplyAffineTransform(assetTrack.naturalSize,
+                                             assetTrack.preferredTransform);
+    size = CGSizeMake(fabs(size.width), fabs(size.height));
+    if (size.width > 0 && size.height > 0)
+      resolution = [NSString stringWithFormat:@"%dx%d",
+          (int)size.width, (int)size.height];
+    if (assetTrack.nominalFrameRate > 0)
+      fps = [NSString stringWithFormat:@"%.0f fps",
+          assetTrack.nominalFrameRate];
+    break;
+  }
+  if ([resolution isEqualToString:@"Unavailable"] && item) {
+    CGSize size = item.presentationSize;
+    if (size.width > 0 && size.height > 0)
+      resolution = [NSString stringWithFormat:@"%dx%d",
+          (int)size.width, (int)size.height];
+  }
+  [lines addObject:[NSString stringWithFormat:@"Resolution: %@", resolution]];
+  [lines addObject:[NSString stringWithFormat:@"Frame rate: %@", fps]];
+  UIWindow *window = TKAppWindow();
+  UIViewController *presenter = window.rootViewController;
+  while (presenter.presentedViewController)
+    presenter = presenter.presentedViewController;
+  if (!presenter) return;
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:@"Video info"
+                       message:[lines componentsJoinedByString:@"\n"]
+                preferredStyle:UIAlertControllerStyleAlert];
+  [alert addAction:[UIAlertAction actionWithTitle:@"Done"
+                                            style:UIAlertActionStyleDefault
+                                          handler:nil]];
+  [presenter presentViewController:alert animated:YES completion:nil];
+}
+
 // ---------------------------------------------------------- screenshot mode
 static void TKSetScreenshotMode(BOOL on) {
   if (TKScreenshotOn == on) return;
@@ -1601,6 +1848,7 @@ static void TKSetScreenshotMode(BOOL on) {
              : @"Screenshot mode off");
   TKFeaturesApply();
   TKUpdateProgress();
+  TKUpdateOverlay();
   if (on) {
     // Safety: never stay hidden. Auto-restore after 30 seconds.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)),
@@ -1609,6 +1857,117 @@ static void TKSetScreenshotMode(BOOL on) {
         TKSetScreenshotMode(NO);
     });
   }
+}
+
+// ------------------------------------------------------ clock/battery pill
+// Small draggable overlay in its own window; only the pill takes
+// touches. Battery monitoring is on only while the battery part shows.
+static TKBarWindow *TKOverlayWindow;
+static UIButton *TKOverlayPill;
+static NSTimer *TKOverlayTimer;
+
+@interface TKOverlayTarget : NSObject
+@end
+@implementation TKOverlayTarget
+- (void)pan:(UIPanGestureRecognizer *)gesture {
+  CGPoint move = [gesture translationInView:TKOverlayWindow];
+  TKOverlayPill.center = CGPointMake(TKOverlayPill.center.x + move.x,
+                                     TKOverlayPill.center.y + move.y);
+  [gesture setTranslation:CGPointZero inView:TKOverlayWindow];
+  if (gesture.state == UIGestureRecognizerStateEnded) {
+    CGRect bounds = TKOverlayWindow.bounds;
+    CGFloat x = MAX(60, MIN(bounds.size.width - 60, TKOverlayPill.center.x));
+    CGFloat y = MAX(70, MIN(bounds.size.height - 70, TKOverlayPill.center.y));
+    TKOverlayPill.center = CGPointMake(x, y);
+    [NSUserDefaults.standardUserDefaults
+        setObject:@{@"x": @(x), @"y": @(y)}
+           forKey:@"tokify.overlayPosition"];
+  }
+}
+@end
+
+static void TKUpdateOverlay(void) {
+  BOOL showClock = TKOn(@"fun.showClock");
+  BOOL showBattery = TKOn(@"fun.showBattery");
+  BOOL show = (showClock || showBattery) && !TKScreenshotOn;
+  UIDevice.currentDevice.batteryMonitoringEnabled = show && showBattery;
+  if (!show) {
+    TKOverlayWindow.hidden = YES;
+    [TKOverlayTimer invalidate];
+    TKOverlayTimer = nil;
+    return;
+  }
+  if (!TKOverlayWindow) {
+    UIWindow *app = TKAppWindow();
+    if (!app) return;
+    TKOverlayWindow = [[TKBarWindow alloc]
+        initWithWindowScene:app.windowScene];
+    TKOverlayWindow.windowLevel = UIWindowLevelNormal + 2;
+    TKOverlayWindow.backgroundColor = UIColor.clearColor;
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = UIColor.clearColor;
+    TKOverlayWindow.rootViewController = vc;
+    TKOverlayPill = [UIButton buttonWithType:UIButtonTypeCustom];
+    TKOverlayPill.layer.cornerRadius = 18;
+    TKOverlayPill.layer.cornerCurve = kCACornerCurveContinuous;
+    TKOverlayPill.titleLabel.font =
+        [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    TKOverlayPill.accessibilityLabel = @"Tokify clock and battery";
+    static TKOverlayTarget *target;
+    target = [TKOverlayTarget new];
+    [TKOverlayPill addGestureRecognizer:
+        [[UIPanGestureRecognizer alloc] initWithTarget:target
+                                                action:@selector(pan:)]];
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults
+        dictionaryForKey:@"tokify.overlayPosition"];
+    CGRect bounds = app.bounds;
+    CGFloat x = saved ? [saved[@"x"] doubleValue] : bounds.size.width / 2;
+    CGFloat y = saved ? [saved[@"y"] doubleValue] : 110;
+    TKOverlayPill.frame = CGRectMake(0, 0, 150, 36);
+    TKOverlayPill.center = CGPointMake(x, y);
+    [vc.view addSubview:TKOverlayPill];
+    TKOverlayWindow.touchView = TKOverlayPill;
+  }
+  NSMutableArray<NSString *> *parts = [NSMutableArray array];
+  if (showClock) {
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateStyle = NSDateFormatterNoStyle;
+    formatter.timeStyle = NSDateFormatterShortStyle;
+    [parts addObject:[formatter stringFromDate:NSDate.date]];
+  }
+  if (showBattery) {
+    float level = UIDevice.currentDevice.batteryLevel;
+    if (level < 0) {
+      [parts addObject:@"Battery --%"];
+    } else {
+      BOOL charging = UIDevice.currentDevice.batteryState ==
+                      UIDeviceBatteryStateCharging ||
+                      UIDevice.currentDevice.batteryState ==
+                      UIDeviceBatteryStateFull;
+      [parts addObject:[NSString stringWithFormat:@"%d%%%@",
+          (int)lroundf(level * 100), charging ? @" charging" : @""]];
+    }
+  }
+  [TKOverlayPill setTitle:[parts componentsJoinedByString:@"  ·  "]
+                 forState:UIControlStateNormal];
+  [TKOverlayPill setTitleColor:[TKSettings colorFromHex:@"#0d1a10"]
+                      forState:UIControlStateNormal];
+  TKOverlayPill.backgroundColor =
+      [TKSettings.shared.accentColor colorWithAlphaComponent:0.92];
+  [TKOverlayPill sizeToFit];
+  CGRect frame = TKOverlayPill.frame;
+  frame.size.width += 32;
+  frame.size.height = 36;
+  CGPoint center = TKOverlayPill.center;
+  TKOverlayPill.frame = frame;
+  TKOverlayPill.center = center;
+  TKOverlayWindow.hidden = NO;
+  if (!TKOverlayTimer)
+    TKOverlayTimer = [NSTimer scheduledTimerWithTimeInterval:20
+                                                     repeats:YES
+                                                       block:^(NSTimer *t) {
+      TKUpdateOverlay();
+    }];
 }
 
 // ------------------------------------------------------------------- apply
@@ -1724,6 +2083,47 @@ void TKFeaturesApply(void) {
           if (![styled isEqualToString:text]) username.text = styled;
         }
       }
+      // Caption background (beta 5). Caption text size is the existing
+      // Appearance > Caption size picker, separate from comment size.
+      NSString *captionBg = TKPick(@"appearance.captionBackground");
+      for (UILabel *label in barLabels) {
+        if (label == username || label.text.length <= 12) continue;
+        if (!objc_getAssociatedObject(label, TKCaptionOrigBgKey))
+          objc_setAssociatedObject(label, TKCaptionOrigBgKey,
+              label.backgroundColor ?: NSNull.null,
+              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIVisualEffectView *blur =
+            objc_getAssociatedObject(label, TKCaptionBlurKey);
+        if ([captionBg isEqualToString:@"Blur"] && label.superview) {
+          if (!blur) {
+            blur = [[UIVisualEffectView alloc] initWithEffect:
+                [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+            blur.layer.cornerRadius = 10;
+            blur.clipsToBounds = YES;
+            blur.userInteractionEnabled = NO;
+            [label.superview insertSubview:blur belowSubview:label];
+            objc_setAssociatedObject(label, TKCaptionBlurKey, blur,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          }
+          blur.hidden = hideCaption;
+          blur.frame = CGRectInset(label.frame, -6, -3);
+          label.backgroundColor = UIColor.clearColor;
+        } else {
+          if (blur) blur.hidden = YES;
+          if ([captionBg isEqualToString:@"Solid"]) {
+            label.backgroundColor =
+                [UIColor colorWithWhite:0 alpha:0.55];
+            label.layer.cornerRadius = 8;
+            label.clipsToBounds = YES;
+          } else if ([captionBg isEqualToString:@"None"]) {
+            label.backgroundColor = UIColor.clearColor;
+          } else {
+            id orig = objc_getAssociatedObject(label, TKCaptionOrigBgKey);
+            label.backgroundColor =
+                (orig && orig != NSNull.null) ? orig : nil;
+          }
+        }
+      }
       return;
     }
     // Top Following / For You tabs: hide, or restyle onto a capsule pill.
@@ -1814,6 +2214,7 @@ void TKFeaturesApply(void) {
     }
   });
   TKUpdateProgress();
+  TKUpdateOverlay();
 }
 
 // ----------------------------------------------------------------- gestures
@@ -1912,6 +2313,11 @@ void TKFeaturesApply(void) {
     [[NSNotificationCenter defaultCenter]
         postNotificationName:@"tokify.openMenu" object:nil];
 }
+- (void)threeFingerTap:(UITapGestureRecognizer *)gesture {
+  // Video info panel. Three fingers: two is menu/clean, four is
+  // screenshot mode, so this never fights either.
+  TKShowVideoInfo();
+}
 - (void)fourFingerTap:(UITapGestureRecognizer *)gesture {
   if (!TKOn(@"hide.screenshotMode")) return;
   TKSetScreenshotMode(!TKScreenshotOn);
@@ -1971,6 +2377,12 @@ static void TKInstallGestures(void) {
   twoFinger.cancelsTouchesInView = NO;
   twoFinger.delegate = target;
   [window addGestureRecognizer:twoFinger];
+  UITapGestureRecognizer *threeFinger = [[UITapGestureRecognizer alloc]
+      initWithTarget:target action:@selector(threeFingerTap:)];
+  threeFinger.numberOfTouchesRequired = 3;
+  threeFinger.cancelsTouchesInView = NO;
+  threeFinger.delegate = target;
+  [window addGestureRecognizer:threeFinger];
   UITapGestureRecognizer *fourFinger = [[UITapGestureRecognizer alloc]
       initWithTarget:target action:@selector(fourFingerTap:)];
   fourFinger.numberOfTouchesRequired = 4;
@@ -2026,6 +2438,7 @@ void TKFeaturesInstall(void) {
     TKAmbiguousCounts = [NSMutableSet set];
     TKDateByKey = [NSMutableDictionary dictionary];
     TKAmbiguousDates = [NSMutableSet set];
+    TKLastGlobalSpeed = TKPick(@"playback.speed");
 
     TKSwizzle(AVPlayer.class, @selector(play), @selector(tk_play), NO);
     TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
@@ -2084,9 +2497,22 @@ void TKFeaturesInstall(void) {
         addObserverForName:@"tokify.settingsChanged"
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
+      // Speed memory: only a deliberate global-speed change while a
+      // creator is on screen is remembered for that creator.
+      NSString *globalSpeed = TKPick(@"playback.speed");
+      if (TKLastGlobalSpeed &&
+          ![globalSpeed isEqualToString:TKLastGlobalSpeed] &&
+          TKOn(@"playback.speedMemory")) {
+        TKRefreshCurrentVideo();
+        if (TKCurrentAuthor.length && [globalSpeed floatValue] > 0)
+          [TKSettings.shared rememberSpeed:[globalSpeed floatValue]
+                               forCreator:TKCurrentAuthor];
+      }
+      TKLastGlobalSpeed = globalSpeed;
       AVPlayer *player = TKCurrentPlayer;
       if (player && player.rate > 0) player.rate = TKDesiredRate();
       TKApplyUploadReminder(YES);
+      TKUpdateOverlay();
       if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
         TKSetScreenshotMode(NO);
       TKFeaturesApply();
@@ -2109,6 +2535,7 @@ void TKFeaturesInstall(void) {
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
       TKInstallGestures();
+      TKUpdateOverlay();
       TKApplyUploadReminder(NO);
       [TKSettings.shared statsSessionStarted];
       TKFeaturesApply();
