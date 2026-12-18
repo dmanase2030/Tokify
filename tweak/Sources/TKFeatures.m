@@ -129,14 +129,15 @@ static void TKApplyGroup(NSString *group, void (^work)(void)) {
 // stable runtime (or a clean resign-active) clears it. A launch that
 // finds the flag still set from <10 minutes ago pauses all hierarchy
 // work, tab surgery, gestures, overlay and reminder for that launch —
-// floating button + menu only, so settings stay reachable. Surviving
+// Settings/drawer entries + open gesture only, so settings stay
+// reachable. Surviving
 // that launch clears the flag, so safe mode never persists.
 static BOOL TKSafeMode;
 static BOOL TKSafeModeAnnounced;
 BOOL TKFeaturesSafeMode(void) { return TKSafeMode; }
 
 // Beta 7 staged launch (crash fix redo): launch work no longer fires in
-// one block. Stage 1 = floating button + menu (Tweak.x), stage 2 = tab
+// one block. Stage 1 = menu entries + gestures (Tweak.x), stage 2 = tab
 // bar, stage 3 = hierarchy walks/hide, stage 4 = gestures/overlay/
 // reminder. Each stage is logged, so the timing of any crash names the
 // stage. First launch of a new Tokify version pauses stages 2-4 until
@@ -145,6 +146,7 @@ static NSInteger TKStage;
 static NSMutableArray<NSString *> *TKHookLog;
 static NSInteger TKDetectRail, TKDetectCaption, TKDetectTopTabs;
 static NSInteger TKDetectTabBar, TKDetectCustomTabBar, TKDetectShopHidden;
+static NSInteger TKEntrySettingsInjected, TKEntryDrawerInjected;
 static void TKLogHook(NSString *entry) {
   if (!TKHookLog) TKHookLog = [NSMutableArray array];
   if (TKHookLog.count < 40) [TKHookLog addObject:entry];
@@ -263,7 +265,7 @@ static void TKLaunchFlagArm(void) {
 static NSString *TKLastGlobalSpeed;
 
 // Screenshot mode session (beta 4): hides rail/caption/tabs/top bar/tab
-// bar/progress/floating button until two-finger tap or the 30s safety
+// bar/progress until two-finger tap or the 30s safety
 // auto-restore. Distinct from clean mode; reuses the same hide machinery.
 static BOOL TKScreenshotOn;
 static NSInteger TKScreenshotToken;
@@ -322,15 +324,16 @@ void TKFeaturesAnnounceSafeMode(void) {
   if (!TKSafeMode || TKSafeModeAnnounced) return;
   TKSafeModeAnnounced = YES;
   NSLog(@"[Tokify] safe mode toast shown");
-  TKToast(@"Tokify safe mode: previous launch crashed, "
-          @"features paused this launch");
+  TKToast(@"Tokify safe mode: features paused. Menu is in "
+          @"TikTok Settings / side drawer");
 }
 
 void TKFeaturesAnnounceUpdatePause(void) {
   if (!TKUpdatePaused || TKUpdateAnnounced || TKSafeMode) return;
   TKUpdateAnnounced = YES;
   NSLog(@"[Tokify] update-pause toast shown");
-  TKToast(@"Tokify updated: features start after you open the menu");
+  TKToast(@"Tokify updated: open the menu in TikTok Settings "
+          @"or the side drawer to start features");
 }
 
 static void TKAdvanceStage(NSInteger stage) {
@@ -357,6 +360,24 @@ static void TKAdvanceStage(NSInteger stage) {
     TKMarkerClear();
     TKGuarded(@"stage4.apply", ^{ TKFeaturesApply(); });
   }
+}
+
+void TKFeaturesMenuEntriesReady(void) {
+  // Beta 12: floating button removed at Dieu's request. Menu access is
+  // the Settings header card, side-drawer row (both injected from
+  // viewDidAppear, allowed in safe mode / update pause) and the open
+  // gesture. Install gestures at stage 1 — not stage 4 — so shake /
+  // two-finger / profile long-press work even when features are paused.
+  // Migrate a stored "Floating button" opener to Shake.
+  if ([TKPick(@"features.openGesture") isEqualToString:@"Floating button"]) {
+    [NSUserDefaults.standardUserDefaults setObject:@"Shake"
+        forKey:@"tokify.features.openGesture"];
+    NSLog(@"[Tokify] open gesture migrated Floating button -> Shake");
+  }
+  if (TKStage < 1) TKStage = 1;
+  TKGuarded(@"stage1.gestures", ^{ TKInstallGestures(); });
+  NSLog(@"[Tokify] stage 1: menu entries ready, opener %@",
+        TKPick(@"features.openGesture"));
 }
 
 // Swizzle helper: exchanges implementations only when both sides exist.
@@ -2779,7 +2800,7 @@ void TKFeaturesApply(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ TKFeaturesApply(); });
     return;
   }
-  if (TKSafeMode || TKUpdatePaused) return; // button + menu only
+  if (TKSafeMode || TKUpdatePaused) return; // menu entries only
   if (TKStage < 3) return; // walks are stage 3
   if (TKMenuPresented) { TKApplyPending = YES; return; }
   TKApplyCount++;
@@ -3451,6 +3472,7 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
     objc_setAssociatedObject(vc.view, TKSettingsEntryKey, container,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     table.tableHeaderView = container;
+    TKEntrySettingsInjected++;
     NSLog(@"[Tokify] settings entry injected via header into %@", name);
     return;
   }
@@ -3486,6 +3508,7 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
   [vc.view bringSubviewToFront:pill];
   objc_setAssociatedObject(vc.view, TKSettingsEntryKey, pill,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  TKEntrySettingsInjected++;
   NSLog(@"[Tokify] settings entry injected via pill into %@", name);
 }
 
@@ -3621,6 +3644,7 @@ static void TKInjectSideDrawerEntry(UIViewController *vc) {
   }
   objc_setAssociatedObject(vc.view, TKDrawerEntryKey, row,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  TKEntryDrawerInjected++;
   NSLog(@"[Tokify] side drawer entry injected into %@", name);
 }
 
@@ -3646,6 +3670,10 @@ NSString *TKFeaturesDiagnostics(void) {
       (long)TKDetectRail, (long)TKDetectCaption, (long)TKDetectTopTabs,
       (long)TKDetectTabBar, (long)TKDetectCustomTabBar,
       (long)TKDetectShopHidden];
+  [out appendFormat:@"Menu entries: Settings card injected %ld, "
+      @"side drawer row injected %ld, opener %@\n",
+      (long)TKEntrySettingsInjected, (long)TKEntryDrawerInjected,
+      TKPick(@"features.openGesture")];
   [out appendFormat:@"Stage reached: %ld of 4%@\n", (long)TKStage,
       TKStage >= 4 ? @" (all features staged in)"
                    : @" (features still staging in)"];
