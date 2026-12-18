@@ -6,8 +6,11 @@
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <string.h>
+#import <stdlib.h>
 
 static void TKFeaturesScheduleApply(void);
+static void TKReapplyThrottled(void);
 
 // ---------------------------------------------------------------- settings
 
@@ -139,6 +142,13 @@ BOOL TKFeaturesSafeMode(void) { return TKSafeMode; }
 // stage. First launch of a new Tokify version pauses stages 2-4 until
 // the menu is opened once or 30s of stable runtime, whichever first.
 static NSInteger TKStage;
+static NSMutableArray<NSString *> *TKHookLog;
+static NSInteger TKDetectRail, TKDetectCaption, TKDetectTopTabs;
+static NSInteger TKDetectTabBar, TKDetectCustomTabBar, TKDetectShopHidden;
+static void TKLogHook(NSString *entry) {
+  if (!TKHookLog) TKHookLog = [NSMutableArray array];
+  if (TKHookLog.count < 40) [TKHookLog addObject:entry];
+}
 static NSInteger TKHooksInstalled;
 static NSInteger TKHooksSkipped;
 static NSInteger TKFeedListsSeen;
@@ -196,15 +206,25 @@ void TKFeaturesMenuOpened(void) {
 void TKFeaturesMenuClosed(void) {
   TKMenuPresented = NO;
   NSLog(@"[Tokify] menu closed");
-  if (TKApplyPending) {
-    TKApplyPending = NO;
-    // Hierarchy work deferred while the menu was open runs now, once,
-    // after the menu window is gone — never under the presented menu.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-        (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      TKGuarded(@"applyAfterMenuClose", ^{ TKFeaturesApply(); });
-    });
+  TKApplyPending = NO;
+  // Beta 11: ALWAYS apply on menu close, not only when a change was
+  // marked pending — toggles flipped in the menu must land in TikTok
+  // even if some path forgot to mark pending. Also guarantee stages
+  // finish: menu open cleared the update pause, so advance any stage
+  // that has not run yet, then apply once the menu window is gone.
+  if (!TKSafeMode) {
+    if (TKStage < 2) TKAdvanceStage(2);
+    if (TKStage < 3) TKAdvanceStage(3);
+    if (TKStage < 4) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          ^{ TKAdvanceStage(4); });
+    }
   }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    TKGuarded(@"applyAfterMenuClose", ^{ TKFeaturesApply(); });
+  });
   if (TKAutoDisabled.count) {
     TKToast([NSString stringWithFormat:
         @"Tokify turned off %@ after a crash",
@@ -348,6 +368,8 @@ static BOOL TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
                          : class_getInstanceMethod(cls, replacement);
   if (!a || !b) {
     TKHooksSkipped++;
+    TKLogHook([NSString stringWithFormat:@"SKIP missing %@ %@",
+        NSStringFromClass(cls), NSStringFromSelector(original)]);
     NSLog(@"[Tokify] hook skipped (missing method): %@ %@",
           NSStringFromClass(cls), NSStringFromSelector(original));
     return NO;
@@ -364,15 +386,28 @@ static BOOL TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
     char ra[8] = {0}, rb[8] = {0};
     method_getReturnType(a, ra, sizeof(ra));
     method_getReturnType(b, rb, sizeof(rb));
-    BOOL typesOK = ra[0] == rb[0];
+    // Beta 11: skip type qualifiers (r/o/n/N/R/V) and treat signed /
+    // unsigned / BOOL-char spellings as the same class — Swift and
+    // TikTok-internal methods were being rejected on spelling alone.
+    BOOL (^sameType)(const char *, const char *) =
+        ^BOOL(const char *x, const char *y) {
+      while (*x && strchr("ronNRV", *x)) x++;
+      while (*y && strchr("ronNRV", *y)) y++;
+      if (*x == *y) return YES;
+      const char *ints = "cCsSiIlLqQB";
+      return *x && *y && strchr(ints, *x) && strchr(ints, *y);
+    };
+    BOOL typesOK = sameType(ra, rb);
     for (unsigned i = 2; typesOK && i < method_getNumberOfArguments(a); i++) {
-      char ta[8] = {0}, tb[8] = {0};
+      char ta[16] = {0}, tb[16] = {0};
       method_getArgumentType(a, i, ta, sizeof(ta));
       method_getArgumentType(b, i, tb, sizeof(tb));
-      typesOK = ta[0] == tb[0];
+      typesOK = sameType(ta, tb);
     }
     if (!typesOK) {
       TKHooksSkipped++;
+      TKLogHook([NSString stringWithFormat:@"SKIP type %@ %@",
+          NSStringFromClass(cls), NSStringFromSelector(original)]);
       NSLog(@"[Tokify] hook skipped (type mismatch): %@ %@",
             NSStringFromClass(cls), NSStringFromSelector(original));
       return NO;
@@ -399,6 +434,8 @@ static BOOL TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
                         replaced ?: originalIMP, method_getTypeEncoding(a));
   }
   TKHooksInstalled++;
+  TKLogHook([NSString stringWithFormat:@"OK %@ %@",
+      NSStringFromClass(cls), NSStringFromSelector(original)]);
   NSLog(@"[Tokify] hook installed: %@ %@",
         NSStringFromClass(cls), NSStringFromSelector(original));
   return YES;
@@ -1096,7 +1133,9 @@ static BOOL TKBypassConfirm;
 - (void)tk_sendActionsForControlEvents:(UIControlEvents)events {
   if (events == UIControlEventTouchUpInside && !TKBypassConfirm &&
       [self isKindOfClass:UIButton.class] && !TKIsTokifyView(self)) {
-    NSString *label = self.accessibilityLabel ?: @"";
+    NSString *label = [NSString stringWithFormat:@"%@ %@",
+        self.accessibilityLabel ?: @"",
+        self.accessibilityIdentifier ?: @""];
     NSString *kind = nil;
     if (TKOn(@"features.confirmLike") &&
         ([label containsString:@"Like"] || [label containsString:@"like"]))
@@ -1194,7 +1233,7 @@ static BOOL TKBypassConfirm;
     if ([name isEqualToString:@"SFSafariViewController"] ||
         [name isEqualToString:@"SparkViewController"]) {
       NSURL *url = nil;
-      for (NSString *key in @[@"url", @"URL", @"initialURL", @"requestURL"]) {
+      for (NSString *key in @[@"originURL", @"url", @"URL", @"initialURL", @"requestURL"]) {
         id value = TKSafeKV(vc, key);
         if ([value isKindOfClass:NSURL.class]) { url = value; break; }
         if ([value isKindOfClass:NSString.class] && [value hasPrefix:@"http"]) {
@@ -1593,9 +1632,21 @@ static void TKWatchFeedScroll(void) {
 @implementation UIScrollView (TKMotionBlur)
 - (void)tk_setContentOffset:(CGPoint)offset {
   [self tk_setContentOffset:offset];
-  if (!TKSafeMode && TKStage >= 4 && TKOn(@"fun.motionBlur") &&
-      TKWatcher().scrollView == self)
+  if (TKSafeMode || TKWatcher().scrollView != self) return;
+  if (TKStage >= 4 && TKOn(@"fun.motionBlur"))
     TKGuarded(@"motionBlur", ^{ [TKWatcher() scrollViewDidScroll]; });
+  // Beta 11: when the feed settles on a new video, re-apply so the
+  // new cell's rail/caption/tabs get the same treatment.
+  static NSInteger settleGeneration;
+  NSInteger generation = ++settleGeneration;
+  CGPoint settled = offset;
+  __weak UIScrollView *weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (generation != settleGeneration || !weakSelf) return;
+    if (CGPointEqualToPoint(weakSelf.contentOffset, settled))
+      TKReapplyThrottled();
+  });
 }
 @end
 
@@ -1624,6 +1675,7 @@ static void TKStaggerCell(UIView *cell) {
 - (void)tk_didMoveToWindow {
   [self tk_didMoveToWindow];
   TKStaggerCell(self);
+  if (self.window) TKReapplyThrottled();
 }
 @end
 
@@ -1635,6 +1687,7 @@ static void TKStaggerCell(UIView *cell) {
   [self tk_didMoveToWindow];
   // Full-screen feed cells are not lists; leave them alone.
   if (self.bounds.size.height <= 260) TKStaggerCell(self);
+  if (self.window) TKReapplyThrottled();
 }
 @end
 
@@ -2433,6 +2486,242 @@ static void TKUpdateOverlay(void) {
     }];
 }
 
+// ------------------------------------------------- geometry detection
+// Beta 11: class-name fragments are guesswork against TikTok 48.x and
+// half the tweaks silently never matched. This pass detects the feed
+// chrome by what it IS on screen — accessibility labels + position —
+// which does not depend on internal class names at all:
+//   right rail  = Like/Comment/Share buttons stacked on the right edge
+//   top tabs    = Following / For You near the top centre
+//   caption     = username/caption labels in the bottom-left
+//   tab bar     = Home/Shop/Create/Inbox/Profile row at the very bottom
+//     (TikTok's bar is custom; there may be no UITabBarController, so
+//      Hide Shop / new tab bar / accent had nothing to act on)
+// Everything is restored when its toggle is off (TKSetHiddenByTokify
+// remembers original alpha), and counts land in Diagnostics.
+static NSString *TKViewLabel(UIView *view) {
+  NSMutableString *label = [NSMutableString string];
+  if (view.accessibilityLabel.length)
+    [label appendFormat:@"%@ ", view.accessibilityLabel];
+  if (view.accessibilityIdentifier.length)
+    [label appendFormat:@"%@ ", view.accessibilityIdentifier];
+  if ([view isKindOfClass:UIButton.class]) {
+    NSString *title = [(UIButton *)view titleForState:UIControlStateNormal];
+    if (title.length) [label appendFormat:@"%@ ", title];
+  }
+  if ([view isKindOfClass:UILabel.class] && ((UILabel *)view).text.length)
+    [label appendString:((UILabel *)view).text];
+  return label;
+}
+static BOOL TKLabelHas(NSString *label, NSArray<NSString *> *words) {
+  NSString *lower = label.lowercaseString;
+  for (NSString *word in words)
+    if ([lower containsString:word]) return YES;
+  return NO;
+}
+// Ancestor that looks like one tab-bar item (narrow, bottom-anchored).
+static UIView *TKTabItemAncestor(UIView *view, UIWindow *window) {
+  UIView *item = view;
+  for (int i = 0; i < 4 && item.superview; i++) {
+    CGRect frame = [item convertRect:item.bounds toView:window];
+    if (frame.size.width >= 36 && frame.size.width <= 120 &&
+        frame.size.height >= 30 && frame.size.height <= 90)
+      return item;
+    item = item.superview;
+    if (item == window) break;
+  }
+  return view;
+}
+static void TKGeometryApply(UIWindow *window, BOOL hideRail,
+                            BOOL hideCaption, BOOL hideTabs, BOOL hideLive) {
+  CGFloat w = window.bounds.size.width, h = window.bounds.size.height;
+  if (w < 100 || h < 100) return;
+  BOOL coloursAccent = TKOn(@"appearance.coloursAccent");
+  BOOL capsule = TKOn(@"appearance.capsuleTabs");
+  CGFloat railOpacity = [TKPick(@"appearance.buttonOpacity") floatValue] / 100.0;
+  if (railOpacity <= 0) railOpacity = 1;
+  __block NSInteger rail = 0, caption = 0, topTabs = 0;
+  __block NSInteger tabItems = 0, shopHidden = 0;
+  __block UIView *tabContainer = nil;
+  __block UIView *topTabParent = nil;
+  TKWalk(window, 0, ^(UIView *view) {
+    if (TKIsTokifyView(view) || view.hidden) return;
+    CGRect frame = [view convertRect:view.bounds toView:window];
+    if (frame.size.width < 8 || frame.size.height < 8) return;
+    if (!CGRectIntersectsRect(frame, window.bounds)) return;
+    NSString *label = TKViewLabel(view);
+    BOOL isButton = [view isKindOfClass:UIButton.class] ||
+                    [view isKindOfClass:UIControl.class];
+    // --- bottom tab bar items (custom bar included)
+    if (frame.origin.y > h * 0.88 &&
+        TKLabelHas(label, @[@"home", @"shop", @"create", @"inbox",
+                            @"profile", @"friends", @"discover"]) &&
+        frame.size.width < w * 0.45) {
+      tabItems++;
+      UIView *item = TKTabItemAncestor(view, window);
+      // Container: widest ancestor still anchored at the bottom.
+      for (UIView *v = item.superview; v && v != window; v = v.superview) {
+        CGRect vf = [v convertRect:v.bounds toView:window];
+        if (vf.size.width > w * 0.8 && vf.size.height >= 36 &&
+            vf.size.height <= 130 && vf.origin.y > h * 0.82)
+          tabContainer = v;
+      }
+      if (TKLabelHas(label, @[@"shop"])) {
+        BOOL hide = TKOn(@"feed.hideShop");
+        TKSetHiddenByTokify(item, hide);
+        if (hide) shopHidden++;
+      }
+      if (coloursAccent && isButton)
+        view.tintColor = TKSettings.shared.accentColor;
+      return;
+    }
+    // --- right rail buttons
+    if (isButton && frame.origin.x > w * 0.70 &&
+        frame.origin.y > h * 0.28 && frame.origin.y < h * 0.90 &&
+        TKLabelHas(label, @[@"like", @"comment", @"share", @"favorite",
+                            @"favourite", @"save", @"collect"])) {
+      rail++;
+      TKSetHiddenByTokify(view, hideRail);
+      if (!hideRail) {
+        if (coloursAccent) view.tintColor = TKSettings.shared.accentColor;
+        if (railOpacity < 1 &&
+            !objc_getAssociatedObject(view, TKOrigAlphaKey))
+          view.alpha = railOpacity;
+      }
+      return;
+    }
+    // --- top tabs Following / For You (+ LIVE entry)
+    if (frame.origin.y < 150 && frame.origin.x > w * 0.12 &&
+        frame.origin.x < w * 0.92 && frame.size.width < w * 0.5 &&
+        TKLabelHas(label, @[@"following", @"for you", @"friends"])) {
+      topTabs++;
+      TKSetHiddenByTokify(view, hideTabs);
+      if (view.superview && view.superview != window)
+        topTabParent = view.superview;
+      return;
+    }
+    if (hideLive && isButton && frame.origin.y < 150 &&
+        TKLabelHas(label, @[@"live"]) &&
+        !TKLabelHas(label, @[@"following", @"for you"])) {
+      TKSetHiddenByTokify(view, YES);
+      return;
+    }
+    // --- caption / username labels, bottom-left over the video.
+    // Only labels inside a feed-cell-ish ancestor, never sheet text:
+    // a presented sheet's labels sit in a container that starts well
+    // below the top and covers most of the width at mid-height.
+    if ([view isKindOfClass:UILabel.class] &&
+        frame.origin.x < w * 0.72 && frame.origin.y > h * 0.62 &&
+        frame.origin.y < h * 0.90 && frame.size.width > 40) {
+      UILabel *text = (UILabel *)view;
+      if (text.text.length < 2) return;
+      if (TKLabelHas(label, @[@"home", @"shop", @"create", @"inbox",
+                              @"profile"])) return;
+      caption++;
+      TKSetHiddenByTokify(view, hideCaption);
+      if (!hideCaption && TKOn(@"features.copyDesc") &&
+          text.text.length > 12)
+        TKEnsureLongPress(view, @selector(copyLabel:));
+      if (!hideCaption && [text.text hasPrefix:@"@"] &&
+          !TKOn(@"privacy.streamer")) {
+        NSString *nameColour = TKPick(@"myname.nameColour");
+        if (TKOn(@"myname.gradientName"))
+          text.textColor = TKGradientColour(text.bounds.size);
+        else if (![nameColour isEqualToString:@"White"])
+          text.textColor = TKSettings.shared.accentColor;
+      }
+      return;
+    }
+  });
+  // Capsule pill behind top tabs (common parent), restorable.
+  if (topTabParent && topTabs >= 2 && !hideTabs) {
+    CGRect pf = [topTabParent convertRect:topTabParent.bounds toView:window];
+    if (pf.size.height >= 24 && pf.size.height <= 64 &&
+        pf.size.width < w * 0.95) {
+      if (!objc_getAssociatedObject(topTabParent, TKOrigStyleKey)) {
+        objc_setAssociatedObject(topTabParent, TKOrigStyleKey, @[
+          topTabParent.backgroundColor ?: NSNull.null,
+          @(topTabParent.layer.cornerRadius),
+          @(topTabParent.layer.borderWidth),
+          topTabParent.layer.borderColor
+              ? (__bridge id)topTabParent.layer.borderColor : NSNull.null,
+          @(topTabParent.clipsToBounds),
+        ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      }
+      if (capsule) {
+        topTabParent.backgroundColor = TKOn(@"appearance.adaptive")
+            ? [TKSettings.shared.accentColor colorWithAlphaComponent:0.22]
+            : [UIColor colorWithWhite:0 alpha:0.45];
+        topTabParent.layer.cornerRadius =
+            MAX(14, topTabParent.bounds.size.height / 2);
+        topTabParent.layer.cornerCurve = kCACornerCurveContinuous;
+        topTabParent.layer.borderWidth = 1;
+        topTabParent.layer.borderColor =
+            [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        topTabParent.clipsToBounds = YES;
+      } else {
+        NSArray *orig = objc_getAssociatedObject(topTabParent, TKOrigStyleKey);
+        if (orig) {
+          topTabParent.backgroundColor =
+              orig[0] == NSNull.null ? nil : orig[0];
+          topTabParent.layer.cornerRadius = [orig[1] doubleValue];
+          topTabParent.layer.borderWidth = [orig[2] doubleValue];
+          topTabParent.layer.borderColor =
+              orig[3] == NSNull.null ? nil : (__bridge CGColorRef)orig[3];
+          topTabParent.clipsToBounds = [orig[4] boolValue];
+        }
+      }
+    }
+  }
+  // Custom tab bar restyle when there is no UITabBarController bar.
+  if (tabContainer && tabItems >= 3) {
+    BOOL newTabBar = TKOn(@"appearance.newTabBar");
+    BOOL adaptive = TKOn(@"appearance.adaptive");
+    BOOL bgAccent = TKOn(@"appearance.bgAccent");
+    if (!objc_getAssociatedObject(tabContainer, TKOrigStyleKey)) {
+      objc_setAssociatedObject(tabContainer, TKOrigStyleKey, @[
+        tabContainer.backgroundColor ?: NSNull.null,
+        @(tabContainer.layer.cornerRadius),
+        @(tabContainer.layer.borderWidth),
+        tabContainer.layer.borderColor
+            ? (__bridge id)tabContainer.layer.borderColor : NSNull.null,
+        @(tabContainer.clipsToBounds),
+      ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (newTabBar || adaptive || bgAccent) {
+      UIColor *accent = TKSettings.shared.accentColor;
+      tabContainer.backgroundColor = adaptive || bgAccent
+          ? [accent colorWithAlphaComponent:0.20]
+          : [[TKSettings colorFromHex:@"#0d120e"]
+                colorWithAlphaComponent:0.88];
+      if (newTabBar) {
+        tabContainer.layer.cornerRadius = 24;
+        tabContainer.layer.cornerCurve = kCACornerCurveContinuous;
+        tabContainer.layer.borderWidth = 1;
+        tabContainer.layer.borderColor =
+            [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        tabContainer.clipsToBounds = YES;
+      }
+    } else {
+      NSArray *orig = objc_getAssociatedObject(tabContainer, TKOrigStyleKey);
+      if (orig) {
+        tabContainer.backgroundColor = orig[0] == NSNull.null ? nil : orig[0];
+        tabContainer.layer.cornerRadius = [orig[1] doubleValue];
+        tabContainer.layer.borderWidth = [orig[2] doubleValue];
+        tabContainer.layer.borderColor =
+            orig[3] == NSNull.null ? nil : (__bridge CGColorRef)orig[3];
+        tabContainer.clipsToBounds = [orig[4] boolValue];
+      }
+    }
+  }
+  TKDetectRail = rail;
+  TKDetectCaption = caption;
+  TKDetectTopTabs = topTabs;
+  TKDetectCustomTabBar = tabContainer ? tabItems : 0;
+  TKDetectShopHidden = shopHidden;
+  if (tabContainer) TKDetectTabBar = tabItems;
+}
+
 // ------------------------------------------------------------------- apply
 
 static BOOL TKCleanSessionOn;
@@ -2457,6 +2746,19 @@ static void TKFeaturesScheduleApply(void) {
   });
 }
 
+// Beta 11: new feed cells / scroll settle re-apply, throttled. The
+// old one-shot walk styled only the first screen; scrolling to a new
+// video brought back rail/caption/tabs unstyled ("only works in the
+// menu"). Cheap: schedule coalesces, apply is capped.
+static void TKReapplyThrottled(void) {
+  if (TKSafeMode || TKUpdatePaused || TKStage < 3 || TKMenuPresented)
+    return;
+  static NSTimeInterval last;
+  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+  if (now - last < 0.8) return;
+  last = now;
+  TKFeaturesScheduleApply();
+}
 void TKFeaturesApply(void) {
   if (!NSThread.isMainThread) {
     dispatch_async(dispatch_get_main_queue(), ^{ TKFeaturesApply(); });
@@ -2498,8 +2800,12 @@ void TKFeaturesApply(void) {
     TKApplyCommentTools(view);
     TKApplyProfileGrid(view, window);
     // Right rail (like / comment / share stack)
+    // Reference facts (BHTikTok headers, 2023): rail container is
+    // TTKFeedInteraction*ContainerElement, buttons AWEFeedVideoButton.
     if (TKClassContains(view, @[@"RightInteraction", @"FeedRightStack",
-            @"InteractionBar", @"RightAction", @"FeedActionBar"])) {
+            @"InteractionBar", @"RightAction", @"FeedActionBar",
+            @"FeedInteraction", @"InteractionContainer",
+            @"FeedPassthroughStack"])) {
       TKSetHiddenByTokify(view, hideRail);
       if (!hideRail && railOpacity < 1) view.alpha = railOpacity;
       else if (!hideRail && objc_getAssociatedObject(view, TKOrigAlphaKey) == nil)
@@ -2673,12 +2979,16 @@ void TKFeaturesApply(void) {
     // Suggested-account cards
     if (TKClassContains(view, @[@"SuggestUser", @"SuggestedAccount",
                                 @"RecommendUserCard", @"SuggestedCard",
-                                @"RecommendCard", @"DiscoveryCard"]))
+                                @"RecommendCard", @"DiscoveryCard",
+                                @"PeopleYouMayKnow", @"FollowRecommend",
+                                @"UserRecommend"]))
       TKSetHiddenByTokify(view, hideSuggested);
     // Translucent comment sheet
     if (TKClassContains(view, @[@"CommentSheet", @"CommentPanel",
                                 @"CommentContainer", @"CommentList",
-                                @"CommentsView"])) {
+                                @"CommentsView", @"AWEComment",
+                                @"TTKComment", @"CommentBottom",
+                                @"CommentDrawer"])) {
       if (translucent) {
         if (!objc_getAssociatedObject(view, TKOrigColorKey) && view.backgroundColor)
           objc_setAssociatedObject(view, TKOrigColorKey, view.backgroundColor,
@@ -2718,6 +3028,9 @@ void TKFeaturesApply(void) {
       }
     }
   });
+  // Beta 11 geometry/label pass: catches rail/caption/top tabs/tab
+  // bar even when TikTok's class names do not match our fragments.
+  TKGeometryApply(window, hideRail, hideCaption, hideTabs, hideLive);
   if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
   TKCountGroup(TKGroupFired, @"hierarchyWalk");
   } @catch (NSException *e) {
@@ -3292,9 +3605,28 @@ static void TKInjectSideDrawerEntry(UIViewController *vc) {
   NSLog(@"[Tokify] side drawer entry injected into %@", name);
 }
 
+static NSString *TKApplyBlockedReason(void) {
+  if (TKSafeMode) return @"safe mode (previous launch crashed)";
+  if (TKUpdatePaused) return @"update pause (open menu once)";
+  if (TKMenuPresented) return @"menu open (applies on close)";
+  if (TKStage < 3)
+    return [NSString stringWithFormat:@"still staging (stage %ld of 4)",
+            (long)TKStage];
+  if (!TKAppWindow()) return @"no app window yet";
+  return @"not blocked";
+}
 NSString *TKFeaturesDiagnostics(void) {
   NSMutableString *out = [NSMutableString string];
   [out appendFormat:@"Tokify %@\n", TKSettings.versionLabel];
+  [out appendFormat:@"Apply blocked by: %@\n", TKApplyBlockedReason()];
+  [out appendFormat:@"Accent: %@ (%@), theme: %@\n",
+      TKSettings.shared.accentHex, TKSettings.shared.accentName,
+      TKPick(@"appearance.themePack")];
+  [out appendFormat:@"Detected last apply: rail %ld, caption %ld, "
+      @"top tabs %ld, tab items %ld (custom bar %ld), Shop hidden %ld\n",
+      (long)TKDetectRail, (long)TKDetectCaption, (long)TKDetectTopTabs,
+      (long)TKDetectTabBar, (long)TKDetectCustomTabBar,
+      (long)TKDetectShopHidden];
   [out appendFormat:@"Stage reached: %ld of 4%@\n", (long)TKStage,
       TKStage >= 4 ? @" (all features staged in)"
                    : @" (features still staging in)"];
@@ -3332,6 +3664,10 @@ NSString *TKFeaturesDiagnostics(void) {
            sortedArrayUsingSelector:@selector(compare:)])
     [out appendFormat:@"  %@: %ld\n", group,
         (long)TKGroupFired[group].integerValue];
+  [out appendString:@"Hooks:\n"];
+  if (!TKHookLog.count) [out appendString:@"  none recorded\n"];
+  for (NSString *entry in TKHookLog)
+    [out appendFormat:@"  %@\n", entry];
   [out appendString:@"Groups skipped/failed:\n"];
   if (!TKGroupSkipped.count) [out appendString:@"  none\n"];
   for (NSString *group in [TKGroupSkipped.allKeys
@@ -3393,25 +3729,74 @@ void TKFeaturesInstall(void) {
       TKSwizzle(UIWindow.class, @selector(motionEnded:withEvent:),
                 @selector(tk_motionEnded:withEvent:), NO);
 
-      // Feed response models, only where the class exists in this build
-      // and the setter really takes one object argument.
-      for (NSString *name in @[@"AWEAwemeResponseModel",
-                               @"TTKFeedBaseResponseModel",
-                               @"TTKFeedDataResponseResult",
-                               @"AWEFeedResponseModel"]) {
-        Class cls = NSClassFromString(name);
-        if (!cls) {
-          NSLog(@"[Tokify] feed hook skipped (no class): %@", name);
-          continue;
+      // Feed response models. Beta 11: instead of guessing class
+      // names, scan the runtime for classes that actually implement
+      // setAwemeList: with one object argument and look feed-related.
+      // Facts (selector name) only; implementation is Tokify's own.
+      {
+        unsigned int classCount = 0;
+        Class *classes = objc_copyClassList(&classCount);
+        NSInteger hooked = 0;
+        for (unsigned int i = 0; i < classCount && hooked < 12; i++) {
+          Class cls = classes[i];
+          NSString *name = NSStringFromClass(cls);
+          if (![name containsString:@"Feed"] &&
+              ![name containsString:@"Aweme"] &&
+              ![name containsString:@"Response"]) continue;
+          if ([name hasPrefix:@"TK"]) continue;
+          Method m = class_getInstanceMethod(cls, @selector(setAwemeList:));
+          if (!m) continue;
+          // Only where the class itself defines it (not inherited
+          // from a hooked superclass, which would double-filter).
+          Class superCls = class_getSuperclass(cls);
+          if (superCls &&
+              class_getInstanceMethod(superCls, @selector(setAwemeList:)) &&
+              method_getImplementation(class_getInstanceMethod(
+                  superCls, @selector(setAwemeList:))) ==
+                  method_getImplementation(m))
+            continue;
+          char argType[16] = {0};
+          if (method_getNumberOfArguments(m) == 3)
+            method_getArgumentType(m, 2, argType, sizeof(argType));
+          const char *t = argType;
+          while (*t && strchr("ronNRV", *t)) t++;
+          if (*t == '@' &&
+              TKSwizzle(cls, @selector(setAwemeList:),
+                        @selector(tk_setAwemeList:), NO))
+            hooked++;
         }
-        Method m = class_getInstanceMethod(cls, @selector(setAwemeList:));
-        char argType[8] = {0};
-        if (m && method_getNumberOfArguments(m) == 3)
-          method_getArgumentType(m, 2, argType, sizeof(argType));
-        if (m && argType[0] == '@')
-          TKSwizzle(cls, @selector(setAwemeList:), @selector(tk_setAwemeList:), NO);
-        else
-          NSLog(@"[Tokify] feed hook skipped (bad signature): %@", name);
+        if (classes) free(classes);
+        NSLog(@"[Tokify] feed hooks installed on %ld classes", (long)hooked);
+        TKLogHook([NSString stringWithFormat:@"feed classes hooked: %ld",
+                   (long)hooked]);
+      }
+      // Player subclasses that override play/setRate: bypass the
+      // AVPlayer swizzle. Hook those overrides too (capped).
+      {
+        unsigned int classCount = 0;
+        Class *classes = objc_copyClassList(&classCount);
+        NSInteger hooked = 0;
+        for (unsigned int i = 0; i < classCount && hooked < 8; i++) {
+          Class cls = classes[i];
+          if (cls == AVPlayer.class) continue;
+          BOOL isPlayer = NO;
+          for (Class c = class_getSuperclass(cls); c;
+               c = class_getSuperclass(c))
+            if (c == AVPlayer.class) { isPlayer = YES; break; }
+          if (!isPlayer) continue;
+          Method play = class_getInstanceMethod(cls, @selector(play));
+          Method superPlay = class_getInstanceMethod(
+              class_getSuperclass(cls), @selector(play));
+          if (play && superPlay &&
+              method_getImplementation(play) !=
+                  method_getImplementation(superPlay) &&
+              TKSwizzle(cls, @selector(play), @selector(tk_play), NO))
+            hooked++;
+        }
+        if (classes) free(classes);
+        if (hooked)
+          TKLogHook([NSString stringWithFormat:
+              @"player subclass hooks: %ld", (long)hooked]);
       }
     });
 
@@ -3492,6 +3877,23 @@ void TKFeaturesInstall(void) {
         });
         return;
       }
+      // Beta 11 watchdog: whatever the gate combination, stages must
+      // complete. 15s after first active, if still staging and not in
+      // safe mode, clear any update pause and finish staging. Menu
+      // open/close normally beats this; it exists so apply can never
+      // sit blocked for a whole session.
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (TKSafeMode || TKStage >= 4) return;
+        NSLog(@"[Tokify] watchdog: finishing stages (was %ld, "
+              @"updatePaused %@)", (long)TKStage,
+              TKUpdatePaused ? @"yes" : @"no");
+        TKUpdatePaused = NO;
+        TKAdvanceStage(2);
+        TKAdvanceStage(3);
+        TKAdvanceStage(4);
+        TKFeaturesScheduleApply();
+      });
       // Staged launch: no hierarchy mutation in the first seconds;
       // update launches stretch further and pause for menu/30s.
       NSTimeInterval base = TKUpdateLaunch ? 12 : 5;
