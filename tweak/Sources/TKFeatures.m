@@ -34,6 +34,25 @@ static void TKGuarded(NSString *step, void (^work)(void)) {
   }
 }
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
+// Beta 13: the accent TikTok sees. Saturation scales the accent's HSB
+// saturation, so the Saturation slider and theme packs change TikTok's
+// tinted UI too, not only the menu preview.
+static UIColor *TKAppearanceAccent(void) {
+  UIColor *accent = TKSettings.shared.accentColor;
+  double saturation = TKSettings.shared.saturation;
+  if (saturation == 100) return accent;
+  CGFloat hue = 0, sat = 0, bright = 0, alpha = 0;
+  if (![accent getHue:&hue saturation:&sat brightness:&bright alpha:&alpha])
+    return accent;
+  sat = MAX(0, MIN(1, sat * saturation / 100.0));
+  return [UIColor colorWithHue:hue saturation:sat brightness:bright alpha:alpha];
+}
+static UIColor *TKOnAccentInk(UIColor *accent) {
+  CGFloat r = 0, g = 0, b = 0, a = 0;
+  [accent getRed:&r green:&g blue:&b alpha:&a];
+  double lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum > 0.62 ? [UIColor colorWithWhite:0.05 alpha:1] : UIColor.whiteColor;
+}
 
 // Beta 9 reliability: per-group apply with crash isolation. Before a
 // risky apply group runs, its name is written to a marker file; the
@@ -70,12 +89,14 @@ static void TKMarkerClear(void) {
 static NSDictionary<NSString *, NSArray<NSString *> *> *TKGroupKeys(void) {
   return @{
     @"tabBar": @[@"feed.hideShop", @"appearance.capsuleTabs",
-                 @"appearance.newTabBar", @"appearance.adaptive"],
+                 @"appearance.newTabBar", @"appearance.adaptive",
+                 @"appearance.bgAccent", @"appearance.coloursAccent"],
     @"hierarchyWalk": @[@"hide.hideRail", @"hide.hideCaption",
                         @"hide.hideTabs", @"feed.hideLive",
                         @"feed.hideSuggested", @"feed.translucentComments",
                         @"accessibility.highContrast",
-                        @"appearance.coloursAccent"],
+                        @"appearance.coloursAccent", @"appearance.bgAccent",
+                        @"appearance.captionBackground"],
     @"progress": @[@"features.progressBar", @"features.bookmarkChip"],
     @"overlay": @[@"fun.showClock", @"fun.showBattery"],
     @"gestures": @[@"playback.holdSpeed", @"playback.seekGestures",
@@ -147,6 +168,11 @@ static NSMutableArray<NSString *> *TKHookLog;
 static NSInteger TKDetectRail, TKDetectCaption, TKDetectTopTabs;
 static NSInteger TKDetectTabBar, TKDetectCustomTabBar, TKDetectShopHidden;
 static NSInteger TKEntrySettingsInjected, TKEntryDrawerInjected;
+// Beta 13 appearance counters: proof in Diagnostics that Appearance
+// landed in TikTok itself, not only in Tokify's menu.
+static NSInteger TKAppearTabTinted, TKAppearRailTinted, TKAppearTopTinted;
+static NSInteger TKAppearCaptions, TKAppearAvatars, TKAppearFollow;
+static NSInteger TKAppearProfileGrids;
 static void TKLogHook(NSString *entry) {
   if (!TKHookLog) TKHookLog = [NSMutableArray array];
   if (TKHookLog.count < 40) [TKHookLog addObject:entry];
@@ -301,7 +327,7 @@ static void TKToast(NSString *message) {
   toast.text = message;
   toast.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
   toast.textColor = [TKSettings colorFromHex:@"#0d1a10"];
-  toast.backgroundColor = TKSettings.shared.accentColor;
+  toast.backgroundColor = TKAppearanceAccent();
   toast.textAlignment = NSTextAlignmentCenter;
   toast.layer.cornerRadius = 18;
   toast.layer.masksToBounds = YES;
@@ -865,7 +891,7 @@ static void TKEnsureProgressBar(void) {
   TKProgressRail.autoresizingMask = UIViewAutoresizingFlexibleWidth;
   TKProgressRail.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
   TKProgressFill = [[UIView alloc] initWithFrame:CGRectMake(0, 11, 0, 3)];
-  TKProgressFill.backgroundColor = TKSettings.shared.accentColor;
+  TKProgressFill.backgroundColor = TKAppearanceAccent();
   [TKProgressTrack addSubview:TKProgressRail];
   [TKProgressTrack addSubview:TKProgressFill];
   static TKProgressTarget *target;
@@ -879,7 +905,7 @@ static void TKEnsureProgressBar(void) {
   [TKBookmarkChip setImage:[UIImage systemImageNamed:@"bookmark.fill"]
                   forState:UIControlStateNormal];
   TKBookmarkChip.tintColor = [TKSettings colorFromHex:@"#0d1a10"];
-  TKBookmarkChip.backgroundColor = TKSettings.shared.accentColor;
+  TKBookmarkChip.backgroundColor = TKAppearanceAccent();
   TKBookmarkChip.layer.cornerRadius = 19;
   TKBookmarkChip.layer.cornerCurve = kCACornerCurveContinuous;
   TKBookmarkChip.frame = CGRectMake(bounds.size.width - 62,
@@ -918,7 +944,7 @@ static void TKLayoutProgressBar(void) {
   TKProgressFill.layer.cornerRadius = height / 2;
   UIColor *colour = [TKPick(@"playback.progressColour")
       isEqualToString:@"White"] ? UIColor.whiteColor
-                                : TKSettings.shared.accentColor;
+                                : TKAppearanceAccent();
   TKProgressFill.backgroundColor = colour;
   if ([style isEqualToString:@"Glow"]) {
     TKProgressFill.layer.shadowColor = colour.CGColor;
@@ -941,7 +967,7 @@ static void TKUpdateProgress(void) {
   TKProgressWindow.hidden = !(show || chip);
   TKProgressTrack.hidden = !show;
   TKBookmarkChip.hidden = !chip;
-  if (chip) TKBookmarkChip.backgroundColor = TKSettings.shared.accentColor;
+  if (chip) TKBookmarkChip.backgroundColor = TKAppearanceAccent();
   if (!show) return;
   TKLayoutProgressBar();
   AVPlayerItem *item = TKCurrentPlayer.currentItem;
@@ -1092,15 +1118,18 @@ static BOOL TKAncestorClassContains(UIView *view, NSArray<NSString *> *fragments
   return NO;
 }
 
+static BOOL TKForceCaptionStyle;
 static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   NSString *family = TKPick(@"font.family");
   CGFloat scale = TKTextScale(TKPick(@"font.textSize"));
-  if (TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption"]))
+  BOOL captionContext = TKForceCaptionStyle ||
+      TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption",
+          @"BottomInfo", @"FeedInfo", @"Description", @"Author", @"UserName"]);
+  if (captionContext)
     scale *= TKTextScale(TKPick(@"appearance.captionSize"));
   if (TKAncestorClassContains(label, @[@"Comment"]))
     scale *= TKTextScale(TKPick(@"feed.commentSize"));
-  BOOL bold = TKOn(@"font.boldCaptions") &&
-              TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption"]);
+  BOOL bold = TKOn(@"font.boldCaptions") && captionContext;
   if ([family isEqualToString:@"System"] && scale == 1.0 && !bold) return font;
   CGFloat size = MAX(8, font.pointSize * scale);
   UIFontDescriptor *descriptor = font.fontDescriptor;
@@ -1221,7 +1250,7 @@ static BOOL TKBypassConfirm;
     if ([label containsString:@"Follow"] &&
         ![label containsString:@"Following"]) {
       UIView *button = self;
-      button.layer.shadowColor = TKSettings.shared.accentColor.CGColor;
+      button.layer.shadowColor = TKAppearanceAccent().CGColor;
       button.layer.shadowRadius = 10;
       button.layer.shadowOpacity = 0.9;
       button.transform = CGAffineTransformMakeScale(1.35, 1.35);
@@ -1453,7 +1482,7 @@ static void TKAttachCreatorBar(UIView *editor) {
   for (NSString *item in items) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:item forState:UIControlStateNormal];
-    [button setTitleColor:TKSettings.shared.accentColor forState:UIControlStateNormal];
+    [button setTitleColor:TKAppearanceAccent() forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
     button.layer.cornerRadius = 14;
@@ -1508,6 +1537,104 @@ static const void *TKGridOrigKey = &TKGridOrigKey;
 static const void *TKTabPressKey = &TKTabPressKey;
 static const void *TKCaptionBlurKey = &TKCaptionBlurKey;
 static const void *TKCaptionOrigBgKey = &TKCaptionOrigBgKey;
+static const void *TKOrigTintKey = &TKOrigTintKey;
+static const void *TKOrigTextKey = &TKOrigTextKey;
+static const void *TKOrigImageKey = &TKOrigImageKey;
+static const void *TKOrigFontKey = &TKOrigFontKey;
+static const void *TKOrigShadowKey = &TKOrigShadowKey;
+static const void *TKOrigTitleKey = &TKOrigTitleKey;
+static const void *TKOrigBgKey = &TKOrigBgKey;
+static const void *TKOrigOpacityKey = &TKOrigOpacityKey;
+
+// Beta 13 appearance restore plumbing. Every TikTok view Tokify
+// recolours remembers its original tint/text/image/font/background
+// once; turning the setting off (or back to default) restores it, so
+// Appearance never permanently stains TikTok.
+static void TKStoreOnce(UIView *view, const void *key, id value) {
+  if (!objc_getAssociatedObject(view, key))
+    objc_setAssociatedObject(view, key, value ?: NSNull.null,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static id TKStored(UIView *view, const void *key) {
+  id value = objc_getAssociatedObject(view, key);
+  return value == NSNull.null ? nil : value;
+}
+// Tint a detected TikTok control AND its icon/label children. Setting
+// tintColor alone (beta <=12) did nothing visible: TikTok's icons are
+// original-rendering images and its labels carry explicit text colours.
+// Small icon image views switch to template rendering (original image
+// stored for restore); labels/buttons take the accent text colour.
+static void TKTintSubtree(UIView *view, UIColor *accent, BOOL on, int depth) {
+  if (!view || depth > 5 || TKIsTokifyView(view)) return;
+  TKStoreOnce(view, TKOrigTintKey, view.tintColor);
+  view.tintColor = on ? accent : TKStored(view, TKOrigTintKey);
+  if ([view isKindOfClass:UILabel.class]) {
+    UILabel *label = (UILabel *)view;
+    TKStoreOnce(label, TKOrigTextKey, label.textColor);
+    label.textColor = on ? accent : TKStored(label, TKOrigTextKey);
+  }
+  if ([view isKindOfClass:UIButton.class]) {
+    UIButton *button = (UIButton *)view;
+    TKStoreOnce(button, TKOrigTitleKey,
+        [button titleColorForState:UIControlStateNormal]);
+    if ([button titleForState:UIControlStateNormal].length)
+      [button setTitleColor:on ? accent
+                               : TKStored(button, TKOrigTitleKey)
+                   forState:UIControlStateNormal];
+    UIImage *image = [button imageForState:UIControlStateNormal];
+    if (image && button.bounds.size.width <= 90 &&
+        button.bounds.size.height <= 90) {
+      TKStoreOnce(button, TKOrigImageKey, image);
+      UIImage *orig = TKStored(button, TKOrigImageKey);
+      [button setImage:on ? [orig imageWithRenderingMode:
+                                 UIImageRenderingModeAlwaysTemplate]
+                          : orig
+              forState:UIControlStateNormal];
+    }
+  }
+  if ([view isKindOfClass:UIImageView.class]) {
+    UIImageView *imageView = (UIImageView *)view;
+    CGFloat side = MAX(imageView.bounds.size.width,
+                       imageView.bounds.size.height);
+    if (imageView.image && side > 8 && side <= 52) {
+      TKStoreOnce(imageView, TKOrigImageKey, imageView.image);
+      UIImage *orig = TKStored(imageView, TKOrigImageKey);
+      imageView.image = on ? [orig imageWithRenderingMode:
+                                  UIImageRenderingModeAlwaysTemplate]
+                           : orig;
+    }
+  }
+  for (UIView *sub in [view.subviews copy])
+    TKTintSubtree(sub, accent, on, depth + 1);
+}
+// Caption/label font + contrast with restore (caption size, bold,
+// font family, text size, high contrast) for geometry-detected labels
+// whose class names the setFont hook cannot recognise.
+static void TKStyleCaptionLabel(UILabel *label) {
+  TKStoreOnce(label, TKOrigFontKey, label.font);
+  TKStoreOnce(label, TKOrigTextKey, label.textColor);
+  TKStoreOnce(label, TKOrigShadowKey,
+      @[label.shadowColor ?: NSNull.null,
+        [NSValue valueWithCGSize:label.shadowOffset]]);
+  UIFont *orig = TKStored(label, TKOrigFontKey) ?: label.font;
+  // TKTransformedFont reads caption size/bold/family/text size; feed it
+  // the ORIGINAL font so re-applies never compound the scale.
+  TKForceCaptionStyle = YES;
+  label.font = TKTransformedFont(orig, label);
+  TKForceCaptionStyle = NO;
+  if (TKOn(@"accessibility.highContrast")) {
+    label.textColor = UIColor.whiteColor;
+    label.shadowColor = [UIColor colorWithWhite:0 alpha:0.85];
+    label.shadowOffset = CGSizeMake(0, 1);
+  } else if (!objc_getAssociatedObject(label, TKOrigColorKey)) {
+    label.textColor = TKStored(label, TKOrigTextKey);
+    NSArray *shadow = TKStored(label, TKOrigShadowKey);
+    if (shadow.count == 2) {
+      label.shadowColor = shadow[0] == NSNull.null ? nil : shadow[0];
+      label.shadowOffset = [shadow[1] CGSizeValue];
+    }
+  }
+}
 
 static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
   if (!view) return;
@@ -1951,6 +2078,10 @@ static void TKApplyTabBar(void) {
   BOOL newTabBar = TKOn(@"appearance.newTabBar");
   BOOL adaptive = TKOn(@"appearance.adaptive");
   BOOL bgAccent = TKOn(@"appearance.bgAccent");
+  // Beta 13: theme pack / accent alone must tint TikTok's tab bar.
+  // Before, only new-tab-bar/adaptive/backgrounds touched it, so
+  // picking Larpz Pink changed the menu and nothing in TikTok.
+  BOOL coloursAccent = TKOn(@"appearance.coloursAccent");
   if ((newTabBar || adaptive) &&
       (tabs.viewControllers.count < 4 || tabs.viewControllers.count > 6)) {
     static BOOL loggedRestyle;
@@ -1973,12 +2104,31 @@ static void TKApplyTabBar(void) {
       bar.scrollEdgeAppearance ?: NSNull.null,
     ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  if (newTabBar || adaptive || bgAccent) {
-    UIColor *accent = TKSettings.shared.accentColor;
+  if (newTabBar || adaptive || bgAccent || coloursAccent) {
+    UIColor *accent = TKAppearanceAccent();
     BOOL dark = bar.traitCollection.userInterfaceStyle !=
                 UIUserInterfaceStyleLight;
     UITabBarAppearance *appearance = [UITabBarAppearance new];
     [appearance configureWithDefaultBackground];
+    if (coloursAccent) {
+      // Selected icon + label in accent, unselected in faded accent:
+      // visible in TikTok the moment the menu closes.
+      appearance.stackedLayoutAppearance.selected.iconColor = accent;
+      appearance.stackedLayoutAppearance.selected.titleTextAttributes =
+          @{NSForegroundColorAttributeName: accent};
+      appearance.stackedLayoutAppearance.normal.iconColor =
+          [accent colorWithAlphaComponent:0.55];
+      appearance.stackedLayoutAppearance.normal.titleTextAttributes =
+          @{NSForegroundColorAttributeName:
+                [accent colorWithAlphaComponent:0.55]};
+      appearance.inlineLayoutAppearance.selected.iconColor = accent;
+      appearance.inlineLayoutAppearance.normal.iconColor =
+          [accent colorWithAlphaComponent:0.55];
+      appearance.compactInlineLayoutAppearance.selected.iconColor = accent;
+      appearance.compactInlineLayoutAppearance.normal.iconColor =
+          [accent colorWithAlphaComponent:0.55];
+      TKAppearTabTinted++;
+    }
     if (adaptive) {
       appearance.backgroundEffect = [UIBlurEffect
           effectWithStyle:dark ? UIBlurEffectStyleSystemThinMaterialDark
@@ -1991,21 +2141,35 @@ static void TKApplyTabBar(void) {
       appearance.backgroundColor =
           [[TKSettings colorFromHex:@"#0d120e"] colorWithAlphaComponent:0.82];
     } else {
-      appearance.backgroundColor = [accent colorWithAlphaComponent:0.25];
+      appearance.backgroundColor =
+          [accent colorWithAlphaComponent:bgAccent ? 0.25 : 0.12];
     }
     appearance.shadowColor = UIColor.clearColor;
     bar.standardAppearance = appearance;
     bar.scrollEdgeAppearance = appearance;
     bar.backgroundColor = appearance.backgroundColor;
     bar.tintColor = accent;
-    bar.unselectedItemTintColor =
-        [UIColor colorWithWhite:dark ? 1 : 0 alpha:0.65];
+    bar.unselectedItemTintColor = coloursAccent
+        ? [accent colorWithAlphaComponent:0.55]
+        : [UIColor colorWithWhite:dark ? 1 : 0 alpha:0.65];
     if (newTabBar) {
       bar.layer.cornerRadius = 28;
       bar.layer.cornerCurve = kCACornerCurveContinuous;
       bar.layer.borderWidth = 1;
-      bar.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+      bar.layer.borderColor = coloursAccent
+          ? [accent colorWithAlphaComponent:0.45].CGColor
+          : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
       bar.clipsToBounds = YES;
+    } else {
+      // Restore shape when New tab bar is switched back off.
+      NSArray *orig = objc_getAssociatedObject(bar, TKOrigStyleKey);
+      if (orig) {
+        bar.layer.cornerRadius = [orig[3] doubleValue];
+        bar.layer.borderWidth = [orig[4] doubleValue];
+        bar.layer.borderColor =
+            orig[5] == NSNull.null ? nil : (__bridge CGColorRef)orig[5];
+        bar.clipsToBounds = [orig[6] boolValue];
+      }
     }
   } else {
     NSArray *orig = objc_getAssociatedObject(bar, TKOrigStyleKey);
@@ -2081,12 +2245,15 @@ static void TKStyleAvatar(UIImageView *imageView) {
     layer.mask = nil;
   }
   if (![shape isEqualToString:@"Hexagon"]) layer.mask = nil;
+  TKAppearAvatars++;
   if (ring) {
     layer.borderWidth = 2.5;
-    layer.borderColor = TKSettings.shared.accentColor.CGColor;
+    layer.borderColor = TKAppearanceAccent().CGColor;
   } else if (outline) {
     layer.borderWidth = 1.5;
-    layer.borderColor = [UIColor colorWithWhite:1 alpha:0.85].CGColor;
+    layer.borderColor = TKOn(@"appearance.coloursAccent")
+        ? TKAppearanceAccent().CGColor
+        : [UIColor colorWithWhite:1 alpha:0.85].CGColor;
   } else {
     NSArray *orig = objc_getAssociatedObject(imageView, TKOrigBorderKey);
     layer.borderWidth = [orig[0] doubleValue];
@@ -2098,11 +2265,11 @@ static void TKStyleAvatar(UIImageView *imageView) {
 // Real gradient text: a gradient rendered to an image the size of the
 // label, used as a pattern colour. Regenerated when the label resizes.
 static UIColor *TKGradientColour(CGSize size) {
-  if (size.width < 8 || size.height < 4) return TKSettings.shared.accentColor;
+  if (size.width < 8 || size.height < 4) return TKAppearanceAccent();
   UIGraphicsBeginImageContextWithOptions(size, NO, 0);
   CGContextRef ctx = UIGraphicsGetCurrentContext();
   NSArray *colours = @[
-    (id)TKSettings.shared.accentColor.CGColor,
+    (id)TKAppearanceAccent().CGColor,
     (id)[TKSettings colorFromHex:@"#25f4ee"].CGColor,
     (id)[TKSettings colorFromHex:@"#ff5c8a"].CGColor,
   ];
@@ -2116,7 +2283,7 @@ static UIColor *TKGradientColour(CGSize size) {
   CGColorSpaceRelease(space);
   UIGraphicsEndImageContext();
   return image ? [UIColor colorWithPatternImage:image]
-               : TKSettings.shared.accentColor;
+               : TKAppearanceAccent();
 }
 
 
@@ -2157,7 +2324,7 @@ static void TKApplyCommentTools(UIView *view) {
         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (shouldHighlight) {
     view.backgroundColor =
-        [TKSettings.shared.accentColor colorWithAlphaComponent:0.18];
+        [TKAppearanceAccent() colorWithAlphaComponent:0.18];
   } else {
     UIColor *orig = objc_getAssociatedObject(view, TKCommentBgKey);
     view.backgroundColor = orig == (id)NSNull.null ? nil : orig;
@@ -2177,8 +2344,24 @@ static void TKApplyProfileGrid(UIView *view, UIWindow *window) {
           isKindOfClass:UICollectionViewFlowLayout.class]) return;
   BOOL profileContext =
       TKClassContains(view, @[@"Profile", @"UserPage", @"UserVideo",
-                              @"AwemeList", @"PostList"]) ||
-      TKAncestorClassContains(view, @[@"Profile", @"UserPage"]);
+                              @"AwemeList", @"PostList", @"UserPost",
+                              @"PersonalPage", @"AccountPage"]) ||
+      TKAncestorClassContains(view, @[@"Profile", @"UserPage",
+                                      @"PersonalPage", @"Account"]);
+  // Beta 13 geometry fallback: a non-full-screen grid whose visible
+  // cells are thumbnail-sized (~1/3 width) is a profile/search grid,
+  // never the paging feed. Only when a non-default choice is set, so
+  // Default never touches a grid Tokify does not recognise.
+  if (!profileContext &&
+      (![TKPick(@"appearance.profileColumns") isEqualToString:@"Default"] ||
+       ![TKPick(@"appearance.profileThumb") isEqualToString:@"Default"]) &&
+      collection.bounds.size.height < window.bounds.size.height * 0.92) {
+    for (UICollectionViewCell *cell in collection.visibleCells) {
+      CGFloat cw = cell.bounds.size.width;
+      if (cw > 60 && cw < window.bounds.size.width * 0.45 &&
+          cell.bounds.size.height < 320) { profileContext = YES; break; }
+    }
+  }
   if (!profileContext) return;
   if (collection.bounds.size.height > window.bounds.size.height * 0.92 &&
       collection.bounds.size.width >= window.bounds.size.width - 1)
@@ -2207,6 +2390,8 @@ static void TKApplyProfileGrid(UIView *view, UIWindow *window) {
                                                            : width;
     target = CGSizeMake(width, height);
   }
+  if (columns > 0 || ![thumbChoice isEqualToString:@"Default"])
+    TKAppearProfileGrids++;
   if (fabs(layout.itemSize.width - target.width) > 1 ||
       fabs(layout.itemSize.height - target.height) > 1) {
     layout.itemSize = target;
@@ -2505,7 +2690,7 @@ static void TKUpdateOverlay(void) {
   [TKOverlayPill setTitleColor:[TKSettings colorFromHex:@"#0d1a10"]
                       forState:UIControlStateNormal];
   TKOverlayPill.backgroundColor =
-      [TKSettings.shared.accentColor colorWithAlphaComponent:0.92];
+      [TKAppearanceAccent() colorWithAlphaComponent:0.92];
   [TKOverlayPill sizeToFit];
   CGRect frame = TKOverlayPill.frame;
   frame.size.width += 32;
@@ -2578,6 +2763,9 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
   if (railOpacity <= 0) railOpacity = 1;
   __block NSInteger rail = 0, caption = 0, topTabs = 0;
   __block NSInteger tabItems = 0, shopHidden = 0;
+  __block NSInteger tabTinted = TKAppearTabTinted, railTinted = 0, topTinted = 0;
+  __block NSInteger captionsStyled = 0, followTinted = 0;
+  UIColor *accent = TKAppearanceAccent();
   __block UIView *tabContainer = nil;
   __block UIView *topTabParent = nil;
   TKWalk(window, 0, ^(UIView *view) {
@@ -2607,8 +2795,10 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         TKSetHiddenByTokify(item, hide);
         if (hide) shopHidden++;
       }
-      if (coloursAccent && isButton)
-        view.tintColor = TKSettings.shared.accentColor;
+      // Beta 13: tint the whole tab item (icon template + label),
+      // restore originals when colours-in-accent is off.
+      TKTintSubtree(item, accent, coloursAccent, 0);
+      if (coloursAccent) tabTinted++;
       return;
     }
     // --- right rail buttons
@@ -2619,10 +2809,22 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
       rail++;
       TKSetHiddenByTokify(view, hideRail);
       if (!hideRail) {
-        if (coloursAccent) view.tintColor = TKSettings.shared.accentColor;
-        if (railOpacity < 1 &&
-            !objc_getAssociatedObject(view, TKOrigAlphaKey))
+        // Icon + count label in accent; originals restored when off.
+        TKTintSubtree(view, accent, coloursAccent, 0);
+        if (coloursAccent) railTinted++;
+        if (railOpacity < 1) {
+          if (!objc_getAssociatedObject(view, TKOrigOpacityKey))
+            objc_setAssociatedObject(view, TKOrigOpacityKey, @(view.alpha),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
           view.alpha = railOpacity;
+        } else {
+          NSNumber *orig = objc_getAssociatedObject(view, TKOrigOpacityKey);
+          if (orig) {
+            view.alpha = orig.doubleValue;
+            objc_setAssociatedObject(view, TKOrigOpacityKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          }
+        }
       }
       return;
     }
@@ -2632,6 +2834,10 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         TKLabelHas(label, @[@"following", @"for you", @"friends"])) {
       topTabs++;
       TKSetHiddenByTokify(view, hideTabs);
+      if (!hideTabs) {
+        TKTintSubtree(view, accent, coloursAccent, 0);
+        if (coloursAccent) topTinted++;
+      }
       if (view.superview && view.superview != window)
         topTabParent = view.superview;
       return;
@@ -2641,6 +2847,32 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         !TKLabelHas(label, @[@"following", @"for you"])) {
       TKSetHiddenByTokify(view, YES);
       return;
+    }
+    // --- Follow buttons (profile, feed, comments): accent background
+    // with readable ink, originals restored when off. Exact "Follow"
+    // only, never "Following" (already-followed state stays TikTok's).
+    if (isButton && frame.size.width >= 56 && frame.size.width <= 220 &&
+        frame.size.height >= 28 && frame.size.height <= 64) {
+      NSString *trimmed = [label stringByTrimmingCharactersInSet:
+          NSCharacterSet.whitespaceCharacterSet];
+      if ([trimmed isEqualToString:@"Follow"] ||
+          [trimmed hasPrefix:@"Follow "]) {
+        UIButton *button = (UIButton *)view;
+        TKStoreOnce(button, TKOrigBgKey, button.backgroundColor);
+        TKStoreOnce(button, TKOrigTitleKey,
+            [button titleColorForState:UIControlStateNormal]);
+        if (coloursAccent) {
+          button.backgroundColor = accent;
+          [button setTitleColor:TKOnAccentInk(accent)
+                       forState:UIControlStateNormal];
+          followTinted++;
+        } else {
+          button.backgroundColor = TKStored(button, TKOrigBgKey);
+          [button setTitleColor:TKStored(button, TKOrigTitleKey)
+                       forState:UIControlStateNormal];
+        }
+        return;
+      }
     }
     // --- caption / username labels, bottom-left over the video.
     // Only labels inside a feed-cell-ish ancestor, never sheet text:
@@ -2655,16 +2887,43 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
                               @"profile"])) return;
       caption++;
       TKSetHiddenByTokify(view, hideCaption);
-      if (!hideCaption && TKOn(@"features.copyDesc") &&
-          text.text.length > 12)
-        TKEnsureLongPress(view, @selector(copyLabel:));
-      if (!hideCaption && [text.text hasPrefix:@"@"] &&
-          !TKOn(@"privacy.streamer")) {
-        NSString *nameColour = TKPick(@"myname.nameColour");
-        if (TKOn(@"myname.gradientName"))
-          text.textColor = TKGradientColour(text.bounds.size);
-        else if (![nameColour isEqualToString:@"White"])
-          text.textColor = TKSettings.shared.accentColor;
+      if (!hideCaption) {
+        // Caption size/bold/font/high-contrast + background, with
+        // originals restored at Default/off (beta 13).
+        TKStoreOnce(text, TKOrigColorKey, text.textColor);
+        TKStyleCaptionLabel(text);
+        captionsStyled++;
+        NSString *captionBg = TKPick(@"appearance.captionBackground");
+        TKStoreOnce(text, TKOrigBgKey, text.backgroundColor);
+        if ([captionBg isEqualToString:@"Solid"]) {
+          text.backgroundColor = TKOn(@"appearance.bgAccent")
+              ? [accent colorWithAlphaComponent:0.55]
+              : [UIColor colorWithWhite:0 alpha:0.55];
+          text.layer.cornerRadius = 8;
+          text.clipsToBounds = YES;
+        } else if ([captionBg isEqualToString:@"None"]) {
+          text.backgroundColor = UIColor.clearColor;
+        } else if (![captionBg isEqualToString:@"Blur"]) {
+          text.backgroundColor = TKStored(text, TKOrigBgKey);
+        }
+        if (TKOn(@"features.copyDesc") && text.text.length > 12)
+          TKEnsureLongPress(view, @selector(copyLabel:));
+        if ([text.text hasPrefix:@"@"] && !TKOn(@"privacy.streamer")) {
+          NSString *nameColour = TKPick(@"myname.nameColour");
+          TKStoreOnce(text, TKOrigColorKey, text.textColor);
+          if (TKOn(@"myname.gradientName"))
+            text.textColor = TKGradientColour(text.bounds.size);
+          else if ([nameColour isEqualToString:@"Pink"])
+            text.textColor = [TKSettings colorFromHex:@"#ff5c8a"];
+          else if ([nameColour isEqualToString:@"Cyan"])
+            text.textColor = [TKSettings colorFromHex:@"#25f4ee"];
+          else if ([nameColour isEqualToString:@"Gold"])
+            text.textColor = [TKSettings colorFromHex:@"#ffc24b"];
+          else if ([nameColour isEqualToString:@"White"])
+            text.textColor = TKStored(text, TKOrigColorKey);
+          else
+            text.textColor = accent;
+        }
       }
       return;
     }
@@ -2685,15 +2944,19 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       }
       if (capsule) {
-        topTabParent.backgroundColor = TKOn(@"appearance.adaptive")
-            ? [TKSettings.shared.accentColor colorWithAlphaComponent:0.22]
+        topTabParent.backgroundColor =
+            (TKOn(@"appearance.adaptive") || coloursAccent ||
+             TKOn(@"appearance.bgAccent"))
+            ? [accent colorWithAlphaComponent:
+                   TKOn(@"appearance.bgAccent") ? 0.38 : 0.24]
             : [UIColor colorWithWhite:0 alpha:0.45];
         topTabParent.layer.cornerRadius =
             MAX(14, topTabParent.bounds.size.height / 2);
         topTabParent.layer.cornerCurve = kCACornerCurveContinuous;
         topTabParent.layer.borderWidth = 1;
-        topTabParent.layer.borderColor =
-            [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        topTabParent.layer.borderColor = coloursAccent
+            ? [accent colorWithAlphaComponent:0.55].CGColor
+            : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
         topTabParent.clipsToBounds = YES;
       } else {
         NSArray *orig = objc_getAssociatedObject(topTabParent, TKOrigStyleKey);
@@ -2724,19 +2987,30 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         @(tabContainer.clipsToBounds),
       ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (newTabBar || adaptive || bgAccent) {
-      UIColor *accent = TKSettings.shared.accentColor;
+    if (newTabBar || adaptive || bgAccent || coloursAccent) {
       tabContainer.backgroundColor = adaptive || bgAccent
-          ? [accent colorWithAlphaComponent:0.20]
-          : [[TKSettings colorFromHex:@"#0d120e"]
-                colorWithAlphaComponent:0.88];
+          ? [accent colorWithAlphaComponent:0.22]
+          : coloursAccent
+              ? [accent colorWithAlphaComponent:0.12]
+              : [[TKSettings colorFromHex:@"#0d120e"]
+                    colorWithAlphaComponent:0.88];
       if (newTabBar) {
         tabContainer.layer.cornerRadius = 24;
         tabContainer.layer.cornerCurve = kCACornerCurveContinuous;
         tabContainer.layer.borderWidth = 1;
-        tabContainer.layer.borderColor =
-            [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        tabContainer.layer.borderColor = coloursAccent
+            ? [accent colorWithAlphaComponent:0.45].CGColor
+            : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
         tabContainer.clipsToBounds = YES;
+      } else {
+        NSArray *orig = objc_getAssociatedObject(tabContainer, TKOrigStyleKey);
+        if (orig) {
+          tabContainer.layer.cornerRadius = [orig[1] doubleValue];
+          tabContainer.layer.borderWidth = [orig[2] doubleValue];
+          tabContainer.layer.borderColor =
+              orig[3] == NSNull.null ? nil : (__bridge CGColorRef)orig[3];
+          tabContainer.clipsToBounds = [orig[4] boolValue];
+        }
       }
     } else {
       NSArray *orig = objc_getAssociatedObject(tabContainer, TKOrigStyleKey);
@@ -2753,6 +3027,11 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
   TKDetectRail = rail;
   TKDetectCaption = caption;
   TKDetectTopTabs = topTabs;
+  TKAppearTabTinted = tabTinted;
+  TKAppearRailTinted = railTinted;
+  TKAppearTopTinted = topTinted;
+  TKAppearCaptions = captionsStyled;
+  TKAppearFollow = followTinted;
   TKDetectCustomTabBar = tabContainer ? tabItems : 0;
   TKDetectShopHidden = shopHidden;
   if (tabContainer) TKDetectTabBar = tabItems;
@@ -2804,6 +3083,9 @@ void TKFeaturesApply(void) {
   if (TKStage < 3) return; // walks are stage 3
   if (TKMenuPresented) { TKApplyPending = YES; return; }
   TKApplyCount++;
+  TKAppearTabTinted = 0;
+  TKAppearAvatars = 0;
+  TKAppearProfileGrids = 0;
   UIWindow *window = TKAppWindow();
   if (!window) return;
   TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
@@ -2843,9 +3125,22 @@ void TKFeaturesApply(void) {
             @"FeedInteraction", @"InteractionContainer",
             @"FeedPassthroughStack"])) {
       TKSetHiddenByTokify(view, hideRail);
-      if (!hideRail && railOpacity < 1) view.alpha = railOpacity;
-      else if (!hideRail && objc_getAssociatedObject(view, TKOrigAlphaKey) == nil)
-        view.alpha = 1;
+      if (!hideRail) {
+        TKTintSubtree(view, TKAppearanceAccent(), coloursAccent, 0);
+        if (railOpacity < 1) {
+          if (!objc_getAssociatedObject(view, TKOrigOpacityKey))
+            objc_setAssociatedObject(view, TKOrigOpacityKey, @(view.alpha),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          view.alpha = railOpacity;
+        } else {
+          NSNumber *orig = objc_getAssociatedObject(view, TKOrigOpacityKey);
+          if (orig) {
+            view.alpha = orig.doubleValue;
+            objc_setAssociatedObject(view, TKOrigOpacityKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          }
+        }
+      }
       return;
     }
     // Caption / bottom bar (username, description, music)
@@ -2879,7 +3174,7 @@ void TKFeaturesApply(void) {
           if (gradientName) {
             username.textColor = TKGradientColour(username.bounds.size);
           } else if (![nameColour isEqualToString:@"White"]) {
-            UIColor *colour = TKSettings.shared.accentColor;
+            UIColor *colour = TKAppearanceAccent();
             if ([nameColour isEqualToString:@"Pink"])
               colour = [TKSettings colorFromHex:@"#ff5c8a"];
             else if ([nameColour isEqualToString:@"Cyan"])
@@ -2928,7 +3223,23 @@ void TKFeaturesApply(void) {
       // Appearance > Caption size picker, separate from comment size.
       NSString *captionBg = TKPick(@"appearance.captionBackground");
       for (UILabel *label in barLabels) {
-        if (label == username || label.text.length <= 12) continue;
+        TKStoreOnce(label, TKOrigColorKey, label.textColor);
+        TKStyleCaptionLabel(label);
+        if (label == username) {
+          // Name colour wins over high-contrast white for the username.
+          if (!streamer && gradientName)
+            label.textColor = TKGradientColour(label.bounds.size);
+          else if (!streamer && ![nameColour isEqualToString:@"White"])
+            label.textColor = [nameColour isEqualToString:@"Pink"]
+                ? [TKSettings colorFromHex:@"#ff5c8a"]
+                : [nameColour isEqualToString:@"Cyan"]
+                    ? [TKSettings colorFromHex:@"#25f4ee"]
+                    : [nameColour isEqualToString:@"Gold"]
+                        ? [TKSettings colorFromHex:@"#ffc24b"]
+                        : TKAppearanceAccent();
+          continue;
+        }
+        if (label.text.length <= 12) continue;
         if (!objc_getAssociatedObject(label, TKCaptionOrigBgKey))
           objc_setAssociatedObject(label, TKCaptionOrigBgKey,
               label.backgroundColor ?: NSNull.null,
@@ -2952,8 +3263,9 @@ void TKFeaturesApply(void) {
         } else {
           if (blur) blur.hidden = YES;
           if ([captionBg isEqualToString:@"Solid"]) {
-            label.backgroundColor =
-                [UIColor colorWithWhite:0 alpha:0.55];
+            label.backgroundColor = TKOn(@"appearance.bgAccent")
+                ? [TKAppearanceAccent() colorWithAlphaComponent:0.55]
+                : [UIColor colorWithWhite:0 alpha:0.55];
             label.layer.cornerRadius = 8;
             label.clipsToBounds = YES;
           } else if ([captionBg isEqualToString:@"None"]) {
@@ -2981,14 +3293,18 @@ void TKFeaturesApply(void) {
         ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       }
       if (TKOn(@"appearance.capsuleTabs")) {
-        view.backgroundColor = TKOn(@"appearance.adaptive")
-            ? [TKSettings.shared.accentColor colorWithAlphaComponent:0.22]
+        view.backgroundColor =
+            (TKOn(@"appearance.adaptive") || coloursAccent ||
+             TKOn(@"appearance.bgAccent"))
+            ? [TKAppearanceAccent() colorWithAlphaComponent:
+                   TKOn(@"appearance.bgAccent") ? 0.38 : 0.24]
             : [UIColor colorWithRed:0.03 green:0.05 blue:0.04 alpha:0.55];
         view.layer.cornerRadius = MAX(14, view.bounds.size.height / 2);
         view.layer.cornerCurve = kCACornerCurveContinuous;
         view.layer.borderWidth = 1;
-        view.layer.borderColor =
-            [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        view.layer.borderColor = coloursAccent
+            ? [TKAppearanceAccent() colorWithAlphaComponent:0.55].CGColor
+            : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
         view.clipsToBounds = YES;
       } else {
         NSArray *orig = objc_getAssociatedObject(view, TKOrigStyleKey);
@@ -3029,25 +3345,43 @@ void TKFeaturesApply(void) {
                                 @"CommentsView", @"AWEComment",
                                 @"TTKComment", @"CommentBottom",
                                 @"CommentDrawer"])) {
-      if (translucent) {
+      if (translucent || TKOn(@"appearance.bgAccent")) {
         if (!objc_getAssociatedObject(view, TKOrigColorKey) && view.backgroundColor)
           objc_setAssociatedObject(view, TKOrigColorKey, view.backgroundColor,
                                    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        view.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.82];
+        view.backgroundColor = TKOn(@"appearance.bgAccent")
+            ? [TKAppearanceAccent() colorWithAlphaComponent:
+                   translucent ? 0.30 : 0.16]
+            : [UIColor colorWithWhite:0.05 alpha:0.82];
       } else {
         UIColor *orig = objc_getAssociatedObject(view, TKOrigColorKey);
         if (orig) view.backgroundColor = orig;
       }
     }
-    // Rail buttons in accent
-    if (coloursAccent && TKClassContains(view, @[@"FeedVideoButton", @"InteractionButton",
+    // Rail buttons in accent (icon template + count label, restorable)
+    if (TKClassContains(view, @[@"FeedVideoButton", @"InteractionButton",
             @"FeedButton"]))
-      view.tintColor = TKSettings.shared.accentColor;
-    // Avatars
-    if ([view isKindOfClass:UIImageView.class] &&
-        TKClassContains(view, @[@"Avatar", @"UserIcon", @"ProfileImage",
-            @"HeadImage", @"BDImageView"]))
-      TKStyleAvatar((UIImageView *)view);
+      TKTintSubtree(view, TKAppearanceAccent(), coloursAccent, 0);
+    // Avatars: class fragments, accessibility label, or geometry
+    // (small near-square image on the right rail / profile header).
+    if ([view isKindOfClass:UIImageView.class]) {
+      UIImageView *imageView = (UIImageView *)view;
+      CGFloat iw = imageView.bounds.size.width;
+      CGFloat ih = imageView.bounds.size.height;
+      CGRect frame = [view convertRect:view.bounds toView:window];
+      BOOL avatarClass = TKClassContains(view,
+          @[@"Avatar", @"UserIcon", @"ProfileImage", @"HeadImage",
+            @"BDImageView", @"UserAvatar", @"AuthorAvatar"]);
+      BOOL avatarLabel = TKLabelHas(
+          (view.accessibilityLabel ?: @"").lowercaseString,
+          @[@"profile picture", @"avatar"]);
+      BOOL avatarGeometry = iw >= 28 && iw <= 96 && ih >= 28 && ih <= 96 &&
+          fabs(iw - ih) < 8 &&
+          (frame.origin.x > window.bounds.size.width * 0.72 ||
+           frame.origin.y < windowHeight * 0.42);
+      if ((avatarClass || avatarLabel || avatarGeometry) && imageView.image)
+        TKStyleAvatar(imageView);
+    }
     // Pull-to-refresh
     if ([view isKindOfClass:UIScrollView.class] && TKOn(@"features.noPullRefresh")) {
       UIScrollView *scroll = (UIScrollView *)view;
@@ -3057,15 +3391,14 @@ void TKFeaturesApply(void) {
         scroll.refreshControl = nil;
       }
     }
-    // High contrast text over video (lower half of the screen)
-    if (highContrast && [view isKindOfClass:UILabel.class]) {
+    // High contrast text over video (lower half), restorable when off.
+    // TKStyleCaptionLabel stores originals and restores them.
+    if ([view isKindOfClass:UILabel.class] &&
+        (highContrast || objc_getAssociatedObject(view, TKOrigShadowKey))) {
       CGRect frame = [view convertRect:view.bounds toView:window];
-      if (frame.origin.y > windowHeight * 0.45) {
-        UILabel *label = (UILabel *)view;
-        label.textColor = UIColor.whiteColor;
-        label.shadowColor = [UIColor colorWithWhite:0 alpha:0.8];
-        label.shadowOffset = CGSizeMake(0, 1);
-      }
+      if (frame.origin.y > windowHeight * 0.45 &&
+          frame.origin.x < window.bounds.size.width * 0.78)
+        TKStyleCaptionLabel((UILabel *)view);
     }
   });
   // Beta 11 geometry/label pass: catches rail/caption/top tabs/tab
@@ -3137,7 +3470,7 @@ void TKFeaturesApply(void) {
   else if ([animation isEqualToString:@"Cookie"]) symbol = @"circle.hexagongrid.fill";
   UIImageView *burst = [[UIImageView alloc]
       initWithImage:[UIImage systemImageNamed:symbol]];
-  burst.tintColor = TKSettings.shared.accentColor;
+  burst.tintColor = TKAppearanceAccent();
   burst.frame = CGRectMake(point.x - 45, point.y - 45, 90, 90);
   burst.contentMode = UIViewContentModeScaleAspectFit;
   burst.transform = CGAffineTransformMakeScale(0.4, 0.4);
@@ -3334,7 +3667,7 @@ static UIImage *TKScallopBadge(CGFloat size) {
     else [path addLineToPoint:point];
   }
   [path closePath];
-  [TKSettings.shared.accentColor setFill];
+  [TKAppearanceAccent() setFill];
   [path fill];
   UIImage *note = [UIImage systemImageNamed:@"music.note"
       withConfiguration:[UIImageSymbolConfiguration
@@ -3357,6 +3690,7 @@ static UIButton *TKSettingsCard(CGFloat width) {
   card.accessibilityLabel = @"Tokify mod menu";
   UIImageView *badge = [[UIImageView alloc]
       initWithImage:TKScallopBadge(44)];
+  badge.accessibilityIdentifier = @"tokifyEntryBadge";
   badge.frame = CGRectMake(14, 16, 44, 44);
   badge.userInteractionEnabled = NO;
   [card addSubview:badge];
@@ -3442,6 +3776,20 @@ static void TKRemoveSettingsEntry(UIViewController *vc) {
   NSLog(@"[Tokify] settings entry removed");
 }
 
+// Beta 13: an already-injected entry recolours with the accent
+// instead of keeping the colour from injection time.
+static void TKRefreshEntryAccent(UIView *entry) {
+  if (!entry) return;
+  TKWalk(entry, 0, ^(UIView *view) {
+    if ([view.accessibilityIdentifier isEqualToString:@"tokifyEntryBadge"] &&
+        [view isKindOfClass:UIImageView.class]) {
+      CGFloat side = MAX(view.bounds.size.width, view.bounds.size.height);
+      if (side > 8) ((UIImageView *)view).image = TKScallopBadge(side);
+    }
+    if ([view.accessibilityIdentifier isEqualToString:@"tokifyEntryPill"])
+      view.backgroundColor = TKAppearanceAccent();
+  });
+}
 static void TKInjectSettingsEntry(UIViewController *vc) {
   if (!vc || !vc.view.window) return;
   if (!TKLooksLikeSettings(vc)) return;
@@ -3449,7 +3797,8 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
     TKRemoveSettingsEntry(vc);
     return;
   }
-  if (objc_getAssociatedObject(vc.view, TKSettingsEntryKey)) return;
+  UIView *existingEntry = objc_getAssociatedObject(vc.view, TKSettingsEntryKey);
+  if (existingEntry) { TKRefreshEntryAccent(existingEntry); return; }
   NSString *name = NSStringFromClass(vc.class);
   UITableView *table = TKFindTable(vc.view, 0);
   if (table) {
@@ -3478,7 +3827,8 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
   }
   // Fallback: bottom pill (beta 6 behaviour).
   UIButton *pill = [UIButton buttonWithType:UIButtonTypeCustom];
-  pill.backgroundColor = TKSettings.shared.accentColor;
+  pill.backgroundColor = TKAppearanceAccent();
+  pill.accessibilityIdentifier = @"tokifyEntryPill";
   pill.layer.cornerRadius = 22;
   pill.layer.cornerCurve = kCACornerCurveContinuous;
   pill.layer.shadowColor = UIColor.blackColor.CGColor;
@@ -3566,7 +3916,8 @@ static void TKInjectSideDrawerEntry(UIViewController *vc) {
     TKRemoveSideDrawerEntry(vc);
     return;
   }
-  if (objc_getAssociatedObject(vc.view, TKDrawerEntryKey)) return;
+  UIView *existingDrawer = objc_getAssociatedObject(vc.view, TKDrawerEntryKey);
+  if (existingDrawer) { TKRefreshEntryAccent(existingDrawer); return; }
 
   // Known drawer row labels; need the core trio, or a drawer-ish class
   // name plus at least two of them. The Settings page itself does not
@@ -3609,6 +3960,7 @@ static void TKInjectSideDrawerEntry(UIViewController *vc) {
   row.frame = CGRectMake(rowX, rowY, rowWidth, 52);
   row.accessibilityLabel = @"Tokify mod menu";
   UIImageView *badge = [[UIImageView alloc] initWithImage:TKScallopBadge(30)];
+  badge.accessibilityIdentifier = @"tokifyEntryBadge";
   badge.frame = CGRectMake(0, 11, 30, 30);
   badge.contentMode = UIViewContentModeScaleAspectFit;
   badge.userInteractionEnabled = NO;
@@ -3670,6 +4022,13 @@ NSString *TKFeaturesDiagnostics(void) {
       (long)TKDetectRail, (long)TKDetectCaption, (long)TKDetectTopTabs,
       (long)TKDetectTabBar, (long)TKDetectCustomTabBar,
       (long)TKDetectShopHidden];
+  [out appendFormat:@"Appearance in TikTok last apply: tab tinted %ld, "
+      @"rail tinted %ld, top tabs tinted %ld, captions styled %ld, "
+      @"avatars styled %ld, follow tinted %ld, profile grids %ld\n",
+      (long)TKAppearTabTinted, (long)TKAppearRailTinted,
+      (long)TKAppearTopTinted, (long)TKAppearCaptions,
+      (long)TKAppearAvatars, (long)TKAppearFollow,
+      (long)TKAppearProfileGrids];
   [out appendFormat:@"Menu entries: Settings card injected %ld, "
       @"side drawer row injected %ld, opener %@\n",
       (long)TKEntrySettingsInjected, (long)TKEntryDrawerInjected,
