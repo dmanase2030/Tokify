@@ -9,6 +9,7 @@
 
 // ---------------------------------------------------------------- settings
 
+static void TKToast(NSString *message);
 static BOOL TKOn(NSString *key) { return [TKSettings.shared boolForKey:key]; }
 
 // Launch safety (beta 5 crash fix): nothing Tokify does at launch may
@@ -28,6 +29,93 @@ static void TKGuarded(NSString *step, void (^work)(void)) {
   }
 }
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
+
+// Beta 9 reliability: per-group apply with crash isolation. Before a
+// risky apply group runs, its name is written to a marker file; the
+// marker is cleared when the whole apply finishes. If the app dies
+// mid-apply (EXC_BAD_ACCESS / UIKit abort, which @try cannot catch),
+// the next launch finds the marker, turns ONLY that group's toggles
+// off, and toasts which one — instead of crashing every time Dieu
+// flips a switch, or pausing every feature in whole-app safe mode.
+static NSMutableDictionary<NSString *, NSNumber *> *TKGroupFired;
+static NSMutableDictionary<NSString *, NSNumber *> *TKGroupSkipped;
+static NSString *TKLastAppliedGroup;
+static NSMutableArray<NSString *> *TKAutoDisabled;
+static BOOL TKMenuPresented;
+static BOOL TKApplyPending;
+static NSInteger TKScheduleGeneration;
+static void TKCountGroup(NSMutableDictionary *table, NSString *group) {
+  if (!table || !group) return;
+  table[group] = @(table[group].integerValue + 1);
+}
+static NSString *TKMarkerPath(void) {
+  return [NSHomeDirectory() stringByAppendingPathComponent:
+      @"Documents/tokify-apply-marker.txt"];
+}
+static void TKMarkerWrite(NSString *group) {
+  NSString *body = [NSString stringWithFormat:@"%@\n%f", group,
+      NSDate.date.timeIntervalSince1970];
+  [body writeToFile:TKMarkerPath() atomically:YES
+           encoding:NSUTF8StringEncoding error:nil];
+}
+static void TKMarkerClear(void) {
+  [NSFileManager.defaultManager removeItemAtPath:TKMarkerPath() error:nil];
+}
+// Group -> toggles auto-disabled if that group crashed the app.
+static NSDictionary<NSString *, NSArray<NSString *> *> *TKGroupKeys(void) {
+  return @{
+    @"tabBar": @[@"feed.hideShop", @"appearance.capsuleTabs",
+                 @"appearance.newTabBar", @"appearance.adaptive"],
+    @"hierarchyWalk": @[@"hide.hideRail", @"hide.hideCaption",
+                        @"hide.hideTabs", @"feed.hideLive",
+                        @"feed.hideSuggested", @"feed.translucentComments",
+                        @"accessibility.highContrast",
+                        @"appearance.coloursAccent"],
+    @"progress": @[@"features.progressBar", @"features.bookmarkChip"],
+    @"overlay": @[@"fun.showClock", @"fun.showBattery"],
+    @"gestures": @[@"playback.holdSpeed", @"playback.seekGestures",
+                   @"playback.volumeGesture", @"hide.cleanMode",
+                   @"features.videoInfo", @"hide.screenshotMode"],
+    @"reminder": @[@"creator.uploadReminder"],
+    @"feedScroll": @[@"fun.motionBlur", @"features.autoScroll"],
+  };
+}
+static void TKRecoverFromApplyCrash(void) {
+  NSString *body = [NSString stringWithContentsOfFile:TKMarkerPath()
+      encoding:NSUTF8StringEncoding error:nil];
+  if (!body.length) return;
+  TKMarkerClear();
+  NSArray<NSString *> *lines = [body componentsSeparatedByString:@"\n"];
+  NSString *group = lines.firstObject ?: @"";
+  NSTimeInterval at = lines.count > 1 ? lines[1].doubleValue : 0;
+  if (!group.length || NSDate.date.timeIntervalSince1970 - at > 600) return;
+  if (!TKAutoDisabled) TKAutoDisabled = [NSMutableArray array];
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  for (NSString *key in TKGroupKeys()[group] ?: @[]) {
+    if ([TKSettings.shared boolForKey:key]) {
+      // Direct defaults write: no settingsChanged during install.
+      [defaults setBool:NO
+                 forKey:[@"tokify." stringByAppendingString:key]];
+      [TKAutoDisabled addObject:key];
+    }
+  }
+  [defaults synchronize];
+  NSLog(@"[Tokify] apply crash recovered: group %@ auto-disabled %@",
+        group, TKAutoDisabled);
+}
+static void TKApplyGroup(NSString *group, void (^work)(void)) {
+  TKLastAppliedGroup = group;
+  TKMarkerWrite(group);
+  @try {
+    work();
+    if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
+    TKCountGroup(TKGroupFired, group);
+  } @catch (NSException *e) {
+    if (!TKGroupSkipped) TKGroupSkipped = [NSMutableDictionary dictionary];
+    TKCountGroup(TKGroupSkipped, group);
+    NSLog(@"[Tokify] apply group %@ failed: %@ %@", group, e.name, e.reason);
+  }
+}
 
 // Crash-loop safe mode (beta 5 crash round 2): @try/@catch cannot catch
 // EXC_BAD_ACCESS, stack overflow or UIKit inconsistency aborts, so a
@@ -89,6 +177,7 @@ static void TKDetectUpdateLaunch(void) {
   }
 }
 void TKFeaturesMenuOpened(void) {
+  TKMenuPresented = YES;
   if (!TKUpdatePaused) return;
   TKUpdatePaused = NO;
   NSLog(@"[Tokify] update pause cleared (menu opened)");
@@ -101,6 +190,24 @@ void TKFeaturesMenuOpened(void) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
       (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
       ^{ TKAdvanceStage(4); });
+}
+void TKFeaturesMenuClosed(void) {
+  TKMenuPresented = NO;
+  NSLog(@"[Tokify] menu closed");
+  if (TKApplyPending) {
+    TKApplyPending = NO;
+    // Hierarchy work deferred while the menu was open runs now, once,
+    // after the menu window is gone — never under the presented menu.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      TKGuarded(@"applyAfterMenuClose", ^{ TKFeaturesApply(); });
+    });
+  }
+  if (TKAutoDisabled.count) {
+    TKToast([NSString stringWithFormat:
+        @"Tokify turned off %@ after a crash",
+        [TKAutoDisabled componentsJoinedByString:@", "]]);
+  }
 }
 static void TKLaunchFlagClear(NSString *why) {
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -216,14 +323,16 @@ static void TKAdvanceStage(NSInteger stage) {
   TKStage = stage;
   NSLog(@"[Tokify] stage %ld", (long)stage);
   if (stage == 2) {
-    TKGuarded(@"stage2.tabBar", ^{ TKApplyTabBar(); });
-    TKGuarded(@"stage2.profileTabPress", ^{ TKInstallProfileTabPress(); });
+    TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
+    TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
+    TKMarkerClear();
   } else if (stage == 3) {
     TKGuarded(@"stage3.apply", ^{ TKFeaturesApply(); });
   } else if (stage == 4) {
-    TKGuarded(@"stage4.gestures", ^{ TKInstallGestures(); });
-    TKGuarded(@"stage4.overlay", ^{ TKUpdateOverlay(); });
-    TKGuarded(@"stage4.reminder", ^{ TKApplyUploadReminder(NO); });
+    TKApplyGroup(@"gestures", ^{ TKInstallGestures(); });
+    TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
+    TKApplyGroup(@"reminder", ^{ TKApplyUploadReminder(NO); });
+    TKMarkerClear();
     TKGuarded(@"stage4.apply", ^{ TKFeaturesApply(); });
   }
 }
@@ -600,6 +709,7 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
 @implementation NSObject (TKFeedFilter)
 - (void)tk_setAwemeList:(id)list {
   TKFeedListsSeen++;
+  if (TKSafeMode) { [self tk_setAwemeList:list]; return; }
   id filtered = list;
   @try { filtered = TKFilterAwemeList(list); }
   @catch (NSException *e) {
@@ -944,7 +1054,8 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
 - (void)tk_setText:(NSString *)text {
   static BOOL inHook;
   @try {
-  if (!inHook && text && TKOn(@"features.exactCounts") && !TKIsTokifyView(self)) {
+  if (!inHook && text && NSThread.isMainThread && !TKSafeMode &&
+      TKOn(@"features.exactCounts") && !TKIsTokifyView(self)) {
     inHook = YES;
     NSNumber *exact = TKExactCounts[text];
     if (exact) {
@@ -961,7 +1072,8 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
 - (void)tk_setFont:(UIFont *)font {
   static BOOL inHook;
   @try {
-    if (!inHook && font && !TKIsTokifyView(self)) {
+    if (!inHook && font && NSThread.isMainThread && !TKSafeMode &&
+        !TKIsTokifyView(self)) {
       inHook = YES;
       font = TKTransformedFont(font, self);
       inHook = NO;
@@ -1128,7 +1240,7 @@ static BOOL TKBypassConfirm;
     if (now - lastApply > 0.4) {
       lastApply = now;
       dispatch_async(dispatch_get_main_queue(), ^{
-        TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
+        TKFeaturesScheduleApply();
       });
     }
   }
@@ -1547,7 +1659,14 @@ static void TKApplyCaptions(UIView *view, UIWindow *window) {
   if (item && lastItem == item) return; // once per video
   objc_setAssociatedObject(view, TKCaptionTapKey, item ?: @YES,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  [(UIButton *)view sendActionsForControlEvents:UIControlEventTouchUpInside];
+  // Beta 9: never fire a control action in the middle of the hierarchy
+  // walk — TikTok may rebuild the tree under us. Next runloop instead.
+  UIButton *button = (UIButton *)view;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    TKGuarded(@"captionsTap", ^{
+      [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    });
+  });
 }
 
 // ---------------------------------------------------------- upload reminder
@@ -2016,7 +2135,8 @@ static void TKBookmarkCurrent(void) {
   __block NSString *caption = nil;
   TKWalk(window, 0, ^(UIView *view) {
     if (caption) return;
-    if (!TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar"]))
+    if (!TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar",
+            @"BottomInfoBar", @"FeedInfoBar", @"DescriptionBar"]))
       return;
     NSMutableArray<UILabel *> *labels = [NSMutableArray array];
     TKWalk(view, 0, ^(UIView *sub) {
@@ -2069,7 +2189,8 @@ static void TKRefreshCurrentVideo(void) {
   __block NSString *caption = nil;
   TKWalk(window, 0, ^(UIView *view) {
     if (caption) return;
-    if (!TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar"]))
+    if (!TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar",
+            @"BottomInfoBar", @"FeedInfoBar", @"DescriptionBar"]))
       return;
     NSMutableArray<UILabel *> *labels = [NSMutableArray array];
     TKWalk(view, 0, ^(UIView *sub) {
@@ -2314,15 +2435,43 @@ static void TKUpdateOverlay(void) {
 
 static BOOL TKCleanSessionOn;
 
+// Beta 9: coalesce rapid toggles / preset bursts into one apply,
+// 0.35s after the last change, always on the main queue. While the
+// menu is presented, hierarchy-affecting apply is deferred to menu
+// close (cheap things — player rate, progress — still update live in
+// the settingsChanged observer).
+static void TKFeaturesScheduleApply(void) {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ TKFeaturesScheduleApply(); });
+    return;
+  }
+  if (TKMenuPresented) { TKApplyPending = YES; return; }
+  NSInteger generation = ++TKScheduleGeneration;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (generation != TKScheduleGeneration) return; // superseded
+    if (TKMenuPresented) { TKApplyPending = YES; return; }
+    TKGuarded(@"scheduledApply", ^{ TKFeaturesApply(); });
+  });
+}
+
 void TKFeaturesApply(void) {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ TKFeaturesApply(); });
+    return;
+  }
   if (TKSafeMode || TKUpdatePaused) return; // button + menu only
   if (TKStage < 3) return; // walks are stage 3
+  if (TKMenuPresented) { TKApplyPending = YES; return; }
   TKApplyCount++;
   UIWindow *window = TKAppWindow();
   if (!window) return;
-  TKGuarded(@"applyTabBar", ^{ TKApplyTabBar(); });
-  TKGuarded(@"profileTabPress", ^{ TKInstallProfileTabPress(); });
-  TKGuarded(@"watchFeedScroll", ^{ TKWatchFeedScroll(); });
+  TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
+  TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
+  TKApplyGroup(@"feedScroll", ^{ TKWatchFeedScroll(); });
+  TKMarkerWrite(@"hierarchyWalk");
+  TKLastAppliedGroup = @"hierarchyWalk";
+  @try {
 
   BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn || TKScreenshotOn;
   BOOL hideCaption = TKOn(@"hide.hideCaption") || TKCleanSessionOn || TKScreenshotOn;
@@ -2347,7 +2496,8 @@ void TKFeaturesApply(void) {
     TKApplyCommentTools(view);
     TKApplyProfileGrid(view, window);
     // Right rail (like / comment / share stack)
-    if (TKClassContains(view, @[@"RightInteraction", @"FeedRightStack"])) {
+    if (TKClassContains(view, @[@"RightInteraction", @"FeedRightStack",
+            @"InteractionBar", @"RightAction", @"FeedActionBar"])) {
       TKSetHiddenByTokify(view, hideRail);
       if (!hideRail && railOpacity < 1) view.alpha = railOpacity;
       else if (!hideRail && objc_getAssociatedObject(view, TKOrigAlphaKey) == nil)
@@ -2355,7 +2505,9 @@ void TKFeaturesApply(void) {
       return;
     }
     // Caption / bottom bar (username, description, music)
-    if (TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar"])) {
+    if (TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar",
+            @"BottomInfoBar", @"FeedInfoBar", @"DescriptionBar"])) {
+      TKCountGroup(TKGroupFired, @"captionFound");
       TKSetHiddenByTokify(view, hideCaption);
       // Username label: first label in the bar. The other labels are
       // caption/music candidates for the upload-date lookup.
@@ -2470,7 +2622,8 @@ void TKFeaturesApply(void) {
       return;
     }
     // Top Following / For You tabs: hide, or restyle onto a capsule pill.
-    if (TKClassContains(view, @[@"FeedTabControl", @"FeedTopTab", @"HomeTabBar"])) {
+    if (TKClassContains(view, @[@"FeedTabControl", @"FeedTopTab", @"HomeTabBar",
+            @"TopTabBar", @"HomeTopTab", @"FeedHeaderTab"])) {
       TKSetHiddenByTokify(view, hideTabs);
       if (!objc_getAssociatedObject(view, TKOrigStyleKey)) {
         objc_setAssociatedObject(view, TKOrigStyleKey, @[
@@ -2509,16 +2662,21 @@ void TKFeaturesApply(void) {
     if (hideLive && [view isKindOfClass:UIButton.class]) {
       CGRect frame = [view convertRect:view.bounds toView:window];
       NSString *label = view.accessibilityLabel ?: @"";
-      if (frame.origin.y < 140 && [label isEqualToString:@"LIVE"])
+      if (frame.origin.y < 140 &&
+          ([label isEqualToString:@"LIVE"] ||
+           [label containsString:@"LIVE"] ||
+           [label containsString:@"Live now"]))
         TKSetHiddenByTokify(view, YES);
     }
     // Suggested-account cards
     if (TKClassContains(view, @[@"SuggestUser", @"SuggestedAccount",
-                                @"RecommendUserCard"]))
+                                @"RecommendUserCard", @"SuggestedCard",
+                                @"RecommendCard", @"DiscoveryCard"]))
       TKSetHiddenByTokify(view, hideSuggested);
     // Translucent comment sheet
     if (TKClassContains(view, @[@"CommentSheet", @"CommentPanel",
-                                @"CommentContainer"])) {
+                                @"CommentContainer", @"CommentList",
+                                @"CommentsView"])) {
       if (translucent) {
         if (!objc_getAssociatedObject(view, TKOrigColorKey) && view.backgroundColor)
           objc_setAssociatedObject(view, TKOrigColorKey, view.backgroundColor,
@@ -2530,11 +2688,13 @@ void TKFeaturesApply(void) {
       }
     }
     // Rail buttons in accent
-    if (coloursAccent && TKClassContains(view, @[@"FeedVideoButton"]))
+    if (coloursAccent && TKClassContains(view, @[@"FeedVideoButton", @"InteractionButton",
+            @"FeedButton"]))
       view.tintColor = TKSettings.shared.accentColor;
     // Avatars
     if ([view isKindOfClass:UIImageView.class] &&
-        TKClassContains(view, @[@"Avatar", @"UserIcon"]))
+        TKClassContains(view, @[@"Avatar", @"UserIcon", @"ProfileImage",
+            @"HeadImage"]))
       TKStyleAvatar((UIImageView *)view);
     // Pull-to-refresh
     if ([view isKindOfClass:UIScrollView.class] && TKOn(@"features.noPullRefresh")) {
@@ -2556,8 +2716,16 @@ void TKFeaturesApply(void) {
       }
     }
   });
-  TKGuarded(@"updateProgress", ^{ TKUpdateProgress(); });
-  TKGuarded(@"updateOverlay", ^{ TKUpdateOverlay(); });
+  if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
+  TKCountGroup(TKGroupFired, @"hierarchyWalk");
+  } @catch (NSException *e) {
+    if (!TKGroupSkipped) TKGroupSkipped = [NSMutableDictionary dictionary];
+    TKCountGroup(TKGroupSkipped, @"hierarchyWalk");
+    NSLog(@"[Tokify] hierarchyWalk failed: %@ %@", e.name, e.reason);
+  }
+  TKApplyGroup(@"progress", ^{ TKUpdateProgress(); });
+  TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
+  TKMarkerClear(); // whole apply survived: no crash to recover from
 }
 
 // ----------------------------------------------------------------- gestures
@@ -3148,6 +3316,26 @@ NSString *TKFeaturesDiagnostics(void) {
       !TKOn(@"features.progressBar") ? @"off"
       : TKPlayerSeen ? @"on, player seen"
                      : @"on, waiting for a playing video"];
+  [out appendFormat:@"Last applied group: %@\n",
+      TKLastAppliedGroup ?: @"none yet"];
+  [out appendFormat:@"Menu open (apply deferred): %@\n",
+      TKMenuPresented ? @"yes" : @"no"];
+  [out appendFormat:@"Auto-disabled after crash: %@\n",
+      TKAutoDisabled.count
+          ? [TKAutoDisabled componentsJoinedByString:@", "]
+          : @"none"];
+  [out appendString:@"Groups fired:\n"];
+  if (!TKGroupFired.count) [out appendString:@"  none yet\n"];
+  for (NSString *group in [TKGroupFired.allKeys
+           sortedArrayUsingSelector:@selector(compare:)])
+    [out appendFormat:@"  %@: %ld\n", group,
+        (long)TKGroupFired[group].integerValue];
+  [out appendString:@"Groups skipped/failed:\n"];
+  if (!TKGroupSkipped.count) [out appendString:@"  none\n"];
+  for (NSString *group in [TKGroupSkipped.allKeys
+           sortedArrayUsingSelector:@selector(compare:)])
+    [out appendFormat:@"  %@: %ld\n", group,
+        (long)TKGroupSkipped[group].integerValue];
   return out;
 }
 
@@ -3157,6 +3345,7 @@ void TKFeaturesInstall(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     NSLog(@"[Tokify] installing features");
+    TKGuarded(@"applyCrashRecovery", ^{ TKRecoverFromApplyCrash(); });
     TKGuarded(@"detectUpdate", ^{ TKDetectUpdateLaunch(); });
     TKExactCounts = [NSMutableDictionary dictionary];
     TKAmbiguousCounts = [NSMutableSet set];
@@ -3249,14 +3438,19 @@ void TKFeaturesInstall(void) {
       AVPlayer *player = TKCurrentPlayer;
       if (player && player.rate > 0) player.rate = TKDesiredRate();
       TKGuarded(@"settingsChanged", ^{
-        if (!TKSafeMode && TKStage >= 4) {
-          TKApplyUploadReminder(YES);
-          TKUpdateOverlay();
-        }
+        // Cheap, safe while the menu is open: progress + screenshot exit.
         if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
           TKSetScreenshotMode(NO);
-        TKFeaturesApply();
         TKUpdateProgress();
+        // Everything hierarchy-touching is debounced and, while the
+        // menu is presented, deferred to menu close (beta 9). Rapid
+        // toggles and presets coalesce into a single apply.
+        if (!TKSafeMode && TKStage >= 4 && !TKMenuPresented) {
+          TKApplyGroup(@"reminder", ^{ TKApplyUploadReminder(YES); });
+          TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
+          TKMarkerClear();
+        }
+        TKFeaturesScheduleApply();
       });
     }];
     [[NSNotificationCenter defaultCenter]

@@ -25,6 +25,8 @@ void TKFeaturesAnnounceSafeMode(void);
 NSInteger TKFeaturesStage(void);
 BOOL TKFeaturesUpdatePaused(void);
 void TKFeaturesMenuOpened(void);
+// Beta 9: menu closed — deferred hierarchy apply runs once, now.
+void TKFeaturesMenuClosed(void);
 void TKFeaturesAnnounceUpdatePause(void);
 // Human-readable firing state for About > Diagnostics (beta 8): stage
 // reached, safe mode, hooks installed/skipped, feed/player seen, tab

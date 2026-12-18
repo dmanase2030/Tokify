@@ -117,6 +117,7 @@ static void TKPresentMenuLocked(void) {
 @implementation TKMenuViewController (TKClose)
 - (void)tkCloseMenu {
   TKMenuWindow.hidden = YES;
+  TKFeaturesMenuClosed(); // deferred apply runs after menu is gone
   // Rebuild next open so accent/settings changes show everywhere.
   TKMenuWindow = nil;
 }
