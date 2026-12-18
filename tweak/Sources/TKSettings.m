@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.4";
+NSString *const TKVersion = @"1.0.0-beta.5";
 
 @implementation TKSettings
 
@@ -16,6 +16,16 @@ NSString *const TKVersion = @"1.0.0-beta.4";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.5": @[
+      @{@"icon": @"paintpalette", @"title": @"Theme packs",
+        @"description": @"Larpz Pink, Midnight, Sunset and Mono — menu and feed in one tap, plus any custom hex accent with recents."},
+      @{@"icon": @"line.3.horizontal.decrease.circle", @"title": @"Feed filters",
+        @"description": @"Hide too-short, too-long and already-watched videos, and keep a local creator blocklist."},
+      @{@"icon": @"info.circle", @"title": @"Video info panel",
+        @"description": @"Three-finger tap for the real numbers: exact counts, upload date, duration, resolution and fps."},
+      @{@"icon": @"gauge", @"title": @"Progress, overlay, speed memory",
+        @"description": @"Progress bar styles and position, a clock and battery pill, caption backgrounds, and speed remembered per creator."},
+    ],
     @"1.0.0-beta.4": @[
       @{@"icon": @"slider.horizontal.3", @"title": @"Presets",
         @"description": @"Clean Feed, Creator, Minimal and Max Fun in one tap — plus your own saved preset."},
@@ -139,6 +149,96 @@ NSString *const TKVersion = @"1.0.0-beta.4";
                           blue:(value & 0xFF) / 255.0 alpha:1];
 }
 - (UIColor *)accentColor { return [TKSettings colorFromHex:self.accentHex]; }
+
+// ------------------------------------------------------------ theme packs
+// Mint is byte-for-byte the original menu palette. A pack sets menu
+// colours (read live by TKMenu), accent and saturation together; a
+// custom accent afterwards overrides only the accent, and reapplying
+// the pack restores the pack accent.
++ (NSDictionary *)themePacks {
+  return @{
+    @"Mint": @{@"bg": @"#090c0a", @"card": @"#161b17", @"card2": @"#1b211c",
+               @"text": @"#f2f5f2", @"muted": @"#9dab9f", @"faint": @"#748174",
+               @"ink": @"#0d1a10", @"accent": @"#8fe3a8",
+               @"accentName": @"Mint", @"saturation": @100},
+    @"Larpz Pink": @{@"bg": @"#0d070a", @"card": @"#1b1016",
+                     @"card2": @"#24141d", @"text": @"#f7eef3",
+                     @"muted": @"#b79aa8", @"faint": @"#8a7180",
+                     @"ink": @"#1a0a12", @"accent": @"#ff6fb5",
+                     @"accentName": @"Larpz Pink", @"saturation": @115},
+    @"Midnight": @{@"bg": @"#05070d", @"card": @"#0e1320",
+                   @"card2": @"#141b2c", @"text": @"#eef2f8",
+                   @"muted": @"#9aa7bd", @"faint": @"#6d7a90",
+                   @"ink": @"#0a1120", @"accent": @"#7aa2ff",
+                   @"accentName": @"Midnight", @"saturation": @90},
+    @"Sunset": @{@"bg": @"#120906", @"card": @"#20120c",
+                 @"card2": @"#2a1810", @"text": @"#f8f0ea",
+                 @"muted": @"#bfa294", @"faint": @"#8f7466",
+                 @"ink": @"#1d0f08", @"accent": @"#ff9a5c",
+                 @"accentName": @"Sunset", @"saturation": @125},
+    @"Mono": @{@"bg": @"#0a0a0a", @"card": @"#171717", @"card2": @"#1f1f1f",
+               @"text": @"#f4f4f4", @"muted": @"#a8a8a8", @"faint": @"#7a7a7a",
+               @"ink": @"#111111", @"accent": @"#f4f6f4",
+               @"accentName": @"White", @"saturation": @0},
+  };
+}
+- (UIColor *)themeColor:(NSString *)role {
+  NSString *pack = [self stringForKey:@"appearance.themePack"];
+  NSDictionary *colours = TKSettings.themePacks[pack] ?: TKSettings.themePacks[@"Mint"];
+  NSString *hex = colours[role] ?: TKSettings.themePacks[@"Mint"][role];
+  return [TKSettings colorFromHex:hex ?: @"#090c0a"];
+}
+- (void)applyThemePack:(NSString *)name {
+  NSDictionary *pack = TKSettings.themePacks[name];
+  if (![pack isKindOfClass:NSDictionary.class]) return;
+  [self setString:name forKey:@"appearance.themePack"];
+  self.accentHex = pack[@"accent"];
+  self.accentName = pack[@"accentName"];
+  self.saturation = [pack[@"saturation"] doubleValue];
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
+}
+
+// ----------------------------------------------------------- custom accent
++ (NSString *)normalizedHex:(NSString *)hex {
+  if (![hex isKindOfClass:NSString.class]) return nil;
+  NSString *clean = [[hex stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+  if ([clean hasPrefix:@"#"]) clean = [clean substringFromIndex:1];
+  if (clean.length != 6) return nil;
+  NSCharacterSet *hexDigits = [NSCharacterSet
+      characterSetWithCharactersInString:@"0123456789abcdef"];
+  if ([clean rangeOfCharacterFromSet:hexDigits.invertedSet].location != NSNotFound)
+    return nil;
+  return [@"#" stringByAppendingString:clean];
+}
+- (NSArray<NSString *> *)accentRecents {
+  NSArray *stored = [self.defaults arrayForKey:@"tokify.accentRecents"];
+  NSMutableArray *clean = [NSMutableArray array];
+  for (id item in stored ?: @[]) {
+    NSString *hex = [TKSettings normalizedHex:item];
+    if (hex && ![clean containsObject:hex]) [clean addObject:hex];
+  }
+  return clean;
+}
+- (BOOL)applyCustomAccentHexPreview:(NSString *)hex {
+  return [TKSettings normalizedHex:hex] != nil;
+}
+- (BOOL)applyCustomAccentHex:(NSString *)hex {
+  NSString *clean = [TKSettings normalizedHex:hex];
+  if (!clean) return NO;
+  self.accentHex = clean;
+  self.accentName = clean;
+  NSMutableArray *recents = [self.accentRecents mutableCopy];
+  [recents removeObject:clean];
+  [recents insertObject:clean atIndex:0];
+  if (recents.count > 8)
+    [recents removeObjectsInRange:NSMakeRange(8, recents.count - 8)];
+  [self.defaults setObject:recents forKey:@"tokify.accentRecents"];
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
+  return YES;
+}
 
 - (NSInteger)onCountForSection:(NSDictionary *)section {
   NSInteger n = 0;
@@ -304,8 +404,30 @@ NSString *const TKVersion = @"1.0.0-beta.4";
     @"longestSeconds": @(longest),
   };
 }
+- (void)rolloverSeenSnapshotIfNeeded {
+  // Hide-already-watched uses a start-of-day snapshot, so videos seen
+  // today never filter themselves out of today's feed.
+  NSDateFormatter *formatter = [NSDateFormatter new];
+  formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  formatter.dateFormat = @"yyyy-MM-dd";
+  NSString *today = [formatter stringFromDate:NSDate.date];
+  if ([[self.defaults stringForKey:@"tokify.stats.seenDay"] isEqualToString:today])
+    return;
+  NSArray *seen = [self.defaults arrayForKey:@"tokify.stats.seenIDs"] ?: @[];
+  [self.defaults setObject:seen forKey:@"tokify.stats.seenBeforeToday"];
+  [self.defaults setString:today forKey:@"tokify.stats.seenDay"];
+}
+- (NSSet<NSString *> *)previouslySeenVideoIDs {
+  [self rolloverSeenSnapshotIfNeeded];
+  NSArray *stored = [self.defaults arrayForKey:@"tokify.stats.seenBeforeToday"];
+  NSMutableSet *clean = [NSMutableSet set];
+  for (id item in stored ?: @[])
+    if ([item isKindOfClass:NSString.class]) [clean addObject:item];
+  return clean;
+}
 - (void)recordVideoSeen:(NSString *)videoID {
   if (!videoID.length) return;
+  [self rolloverSeenSnapshotIfNeeded];
   NSMutableArray *seen = [[self.defaults arrayForKey:@"tokify.stats.seenIDs"]
       mutableCopy] ?: [NSMutableArray array];
   if ([seen containsObject:videoID]) return;
@@ -341,6 +463,26 @@ NSString *const TKVersion = @"1.0.0-beta.4";
                           @"tokify.stats.seenIDs"])
     [self.defaults removeObjectForKey:key];
   // A live session keeps its start; only the counters reset.
+}
+
+// ------------------------------------------------------------ speed memory
+- (NSNumber *)speedForCreator:(NSString *)creator {
+  if (!creator.length) return nil;
+  NSDictionary *map = [self.defaults dictionaryForKey:@"tokify.speedByCreator"];
+  id value = map[creator];
+  return [value isKindOfClass:NSNumber.class] ? value : nil;
+}
+- (void)rememberSpeed:(float)speed forCreator:(NSString *)creator {
+  if (!creator.length || speed <= 0) return;
+  NSMutableDictionary *map =
+      [[self.defaults dictionaryForKey:@"tokify.speedByCreator"] mutableCopy]
+      ?: [NSMutableDictionary dictionary];
+  map[creator] = @(speed);
+  while (map.count > 200) [map removeObjectForKey:map.allKeys.firstObject];
+  [self.defaults setObject:map forKey:@"tokify.speedByCreator"];
+}
+- (void)clearSpeedMemory {
+  [self.defaults removeObjectForKey:@"tokify.speedByCreator"];
 }
 
 // -------------------------------------------------------------- bookmarks
@@ -383,13 +525,15 @@ NSString *const TKVersion = @"1.0.0-beta.4";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @4,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @5,
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
            @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",
            @"draftNotes": [self.defaults stringForKey:@"tokify.draftNotesList"] ?: @"",
            @"commentKeywords": [self.defaults stringForKey:@"tokify.commentKeywords"] ?: @"",
            @"commentHideWords": [self.defaults stringForKey:@"tokify.commentHideWords"] ?: @"",
+           @"blockedCreators": [self.defaults stringForKey:@"tokify.blockedCreators"] ?: @"",
+           @"accentRecents": self.accentRecents,
            @"bookmarks": self.bookmarks,
            @"customPreset": [self.defaults objectForKey:@"tokify.preset.custom"] ?: @{}};
 }
@@ -421,6 +565,18 @@ NSString *const TKVersion = @"1.0.0-beta.4";
     [self.defaults setObject:payload[@"commentKeywords"] forKey:@"tokify.commentKeywords"];
   if ([payload[@"commentHideWords"] isKindOfClass:NSString.class])
     [self.defaults setObject:payload[@"commentHideWords"] forKey:@"tokify.commentHideWords"];
+  if ([payload[@"blockedCreators"] isKindOfClass:NSString.class])
+    [self.defaults setObject:payload[@"blockedCreators"]
+                      forKey:@"tokify.blockedCreators"];
+  if ([payload[@"accentRecents"] isKindOfClass:NSArray.class]) {
+    NSMutableArray *clean = [NSMutableArray array];
+    for (id item in payload[@"accentRecents"]) {
+      NSString *hex = [TKSettings normalizedHex:item];
+      if (hex && ![clean containsObject:hex]) [clean addObject:hex];
+      if (clean.count >= 8) break;
+    }
+    [self.defaults setObject:clean forKey:@"tokify.accentRecents"];
+  }
   if ([payload[@"bookmarks"] isKindOfClass:NSArray.class]) {
     NSMutableArray *clean = [NSMutableArray array];
     for (id item in payload[@"bookmarks"]) {
@@ -461,6 +617,8 @@ NSString *const TKVersion = @"1.0.0-beta.4";
   for (NSString *key in @[@"tokify.accent", @"tokify.accentName", @"tokify.saturation",
                           @"tokify.keywords", @"tokify.draftNotesList",
                           @"tokify.commentKeywords", @"tokify.commentHideWords",
+                          @"tokify.blockedCreators", @"tokify.accentRecents",
+                          @"tokify.speedByCreator", @"tokify.overlayPosition",
                           @"tokify.preset.custom"])
     [self.defaults removeObjectForKey:key];
   // tokify.whatsNew.seen is deliberately kept: resetting settings is not an update.

@@ -26,6 +26,16 @@ extern NSString *const TKVersion;
 + (UIColor *)colorFromHex:(NSString *)hex;
 + (NSArray<NSArray<NSString *> *> *)accents; // [name, hex]
 
+// Theme packs (beta 5): a pack sets menu colours + accent + saturation
+// together. A custom accent overrides the pack accent until the pack is
+// reapplied. Mint is exactly the original look.
+- (UIColor *)themeColor:(NSString *)role; // bg/card/card2/text/muted/faint/ink
+- (void)applyThemePack:(NSString *)name;
+// Custom accent: validated #RRGGBB, recents capped at 8.
+- (BOOL)applyCustomAccentHex:(NSString *)hex;
+- (BOOL)applyCustomAccentHexPreview:(NSString *)hex; // validates only
+- (NSArray<NSString *> *)accentRecents;
+
 - (NSInteger)onCountForSection:(NSDictionary *)section;
 - (NSInteger)totalOn;
 - (NSInteger)changedCount;
@@ -46,6 +56,13 @@ extern NSString *const TKVersion;
 - (void)statsSessionStarted;
 - (void)statsSessionEnded;
 - (void)resetStats;
+// Video IDs seen before today (hide-already-watched snapshot).
+- (NSSet<NSString *> *)previouslySeenVideoIDs;
+
+// Speed memory (beta 5): playback speed per creator, capped, local-only.
+- (NSNumber *)speedForCreator:(NSString *)creator;
+- (void)rememberSpeed:(float)speed forCreator:(NSString *)creator;
+- (void)clearSpeedMemory;
 
 // Bookmarks: saved video links + author/caption/note (tokify.bookmarks).
 // Links only; included in export/import.
