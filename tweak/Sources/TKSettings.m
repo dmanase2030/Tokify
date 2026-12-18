@@ -1,6 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 #import <math.h>
+#import <CoreText/CoreText.h>
 
 NSString *const TKVersion = @"1.0.0-beta.18";
 
@@ -376,8 +377,11 @@ NSString *const TKVersion = @"1.0.0-beta.18";
 }
 
 + (NSArray<NSArray<NSString *> *> *)accents {
-  return @[@[@"Mint", @"#8fe3a8"], @[@"Pink", @"#ff5c8a"], @[@"Cyan", @"#25f4ee"],
-           @[@"Red", @"#fe2c55"], @[@"Purple", @"#b388ff"], @[@"Amber", @"#ffc24b"],
+  return @[@[@"Mint", @"#8fe3a8"], @[@"Larpz Pink", @"#ff6fb5"],
+           @[@"Pink", @"#ff5c8a"], @[@"Cyan", @"#25f4ee"],
+           @[@"Blue", @"#4da3ff"], @[@"Purple", @"#b388ff"],
+           @[@"Red", @"#fe2c55"], @[@"Orange", @"#ff9a5c"],
+           @[@"Amber", @"#ffc24b"], @[@"Lime", @"#c6f16d"],
            @[@"White", @"#f4f6f4"]];
 }
 + (UIColor *)colorFromHex:(NSString *)hex {
@@ -396,6 +400,221 @@ NSString *const TKVersion = @"1.0.0-beta.18";
                           blue:(value & 0xFF) / 255.0 alpha:1];
 }
 - (UIColor *)accentColor { return [TKSettings colorFromHex:self.accentHex]; }
+
+// ------------------------------------------------------------ bundled fonts
+// Beta 19: real font files ship with the tweak (OFL-licensed, latin
+// subsets, Regular+Bold, stored base64 in the repo). IPA builds
+// decode them into the app bundle as
+// TokifyFonts/ (scripts/pipeline.sh); .deb builds install them under
+// /Library/Application Support/Tokify/Fonts (tweak/layout). Register
+// once at launch/menu-open, guarded — a missing file just means that
+// family falls back to the system design, never a crash.
++ (NSArray<NSString *> *)bundledFontFamilies {
+  return @[@"Inter", @"Poppins", @"Work Sans", @"Condensed",
+           @"JetBrains Mono", @"Playfair", @"Caveat"];
+}
++ (NSDictionary<NSString *, NSArray<NSString *> *> *)bundledFontNames {
+  // picker name -> [regular PostScript name, bold PostScript name]
+  return @{
+    @"Inter": @[@"Inter-Regular", @"Inter-Bold"],
+    @"Poppins": @[@"Poppins-Regular", @"Poppins-Bold"],
+    @"Work Sans": @[@"WorkSans-Regular", @"WorkSans-Bold"],
+    @"Condensed": @[@"RobotoCondensed-Regular", @"RobotoCondensed-Bold"],
+    @"JetBrains Mono": @[@"JetBrainsMono-Regular", @"JetBrainsMono-Bold"],
+    @"Playfair": @[@"PlayfairDisplay-Regular", @"PlayfairDisplay-Bold"],
+    @"Caveat": @[@"Caveat-Regular", @"Caveat-Bold"],
+  };
+}
++ (void)registerBundledFonts {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    @try {
+      NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+      NSString *bundleFonts = [NSBundle.mainBundle.resourcePath
+          stringByAppendingPathComponent:@"TokifyFonts"];
+      if (bundleFonts) [dirs addObject:bundleFonts];
+      [dirs addObject:@"/Library/Application Support/Tokify/Fonts"];
+      [dirs addObject:[NSHomeDirectory() stringByAppendingPathComponent:
+          @"Documents/TokifyFonts"]];
+      NSFileManager *fm = NSFileManager.defaultManager;
+      NSInteger registered = 0;
+      // .deb installs ship .ttf.b64 (repo stores fonts base64);
+      // decode those into Documents once, then register from there.
+      NSString *cacheDir = [NSHomeDirectory()
+          stringByAppendingPathComponent:@"Documents/TokifyFontsCache"];
+      [fm createDirectoryAtPath:cacheDir withIntermediateDirectories:YES
+                     attributes:nil error:nil];
+      for (NSString *dir in dirs) {
+        for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+          NSString *path = [dir stringByAppendingPathComponent:file];
+          if ([file hasSuffix:@".ttf.b64"] || [file hasSuffix:@".otf.b64"]) {
+            NSString *decoded = [cacheDir stringByAppendingPathComponent:
+                [file substringToIndex:file.length - 4]];
+            if (![fm fileExistsAtPath:decoded]) {
+              NSString *b64 = [NSString stringWithContentsOfFile:path
+                  encoding:NSUTF8StringEncoding error:nil];
+              NSData *data = [[NSData alloc]
+                  initWithBase64EncodedString:b64 ?: @""
+                  options:NSDataBase64DecodingIgnoreUnknownCharacters];
+              [data writeToFile:decoded atomically:YES];
+            }
+            path = decoded;
+            file = decoded.lastPathComponent;
+          }
+          if (![file.pathExtension.lowercaseString isEqualToString:@"ttf"] &&
+              ![file.pathExtension.lowercaseString isEqualToString:@"otf"])
+            continue;
+          NSURL *url = [NSURL fileURLWithPath:path];
+          CFErrorRef error = NULL;
+          if (CTFontManagerRegisterFontsForURL(
+                  (__bridge CFURLRef)url, kCTFontManagerScopeProcess,
+                  &error))
+            registered++;
+          if (error) CFRelease(error);
+        }
+        if (registered) break;
+      }
+      NSLog(@"[Tokify] bundled fonts registered: %ld", (long)registered);
+      [TKSettings registerCustomFonts];
+    } @catch (NSException *e) {
+      NSLog(@"[Tokify] registerBundledFonts: %@", e.reason);
+    }
+  });
+}
++ (NSString *)customFontDirectory {
+  NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:
+      @"Documents/TokifyFontsCustom"];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir
+      withIntermediateDirectories:YES attributes:nil error:nil];
+  return dir;
+}
+// family -> [regularPS, boldPS] from the files actually on disk.
++ (NSDictionary<NSString *, NSArray<NSString *> *> *)customFontMap {
+  NSMutableDictionary *map = [NSMutableDictionary dictionary];
+  NSFileManager *fm = NSFileManager.defaultManager;
+  for (NSString *file in [fm contentsOfDirectoryAtPath:
+           TKSettings.customFontDirectory error:nil]) {
+    NSString *ext = file.pathExtension.lowercaseString;
+    if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"])
+      continue;
+    NSURL *url = [NSURL fileURLWithPath:
+        [TKSettings.customFontDirectory stringByAppendingPathComponent:file]];
+    CFArrayRef descriptors =
+        CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
+    if (!descriptors) continue;
+    for (id item in (__bridge NSArray *)descriptors) {
+      CTFontDescriptorRef desc = (__bridge CTFontDescriptorRef)item;
+      NSString *family = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+          desc, kCTFontFamilyNameAttribute));
+      NSString *ps = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+          desc, kCTFontNameAttribute));
+      NSNumber *traits = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+          desc, kCTFontTraitsAttribute));
+      BOOL bold = [traits isKindOfClass:NSDictionary.class] &&
+          ([(NSDictionary *)traits[(NSString *)kCTFontSymbolicTrait]
+              unsignedIntValue] & kCTFontTraitBold);
+      if (!family.length || !ps.length) continue;
+      NSMutableArray *pair = map[family] ?: [NSMutableArray arrayWithObjects:
+          @"", @"", nil];
+      pair[bold ? 1 : 0] = ps;
+      if (!pair[0].length) pair[0] = ps;
+      if (!pair[1].length) pair[1] = ps;
+      map[family] = pair;
+    }
+    CFRelease(descriptors);
+  }
+  return map;
+}
++ (NSArray<NSString *> *)customFontFamilies {
+  return [TKSettings.customFontMap.allKeys
+      sortedArrayUsingSelector:@selector(compare:)];
+}
++ (void)registerCustomFonts {
+  @try {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSString *file in [fm contentsOfDirectoryAtPath:
+             TKSettings.customFontDirectory error:nil]) {
+      NSString *ext = file.pathExtension.lowercaseString;
+      if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"])
+        continue;
+      NSURL *url = [NSURL fileURLWithPath:
+          [TKSettings.customFontDirectory stringByAppendingPathComponent:file]];
+      CFErrorRef error = NULL;
+      CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url,
+          kCTFontManagerScopeProcess, &error);
+      if (error) CFRelease(error); // already-registered is fine
+    }
+  } @catch (NSException *e) {
+    NSLog(@"[Tokify] registerCustomFonts: %@", e.reason);
+  }
+}
++ (NSString *)installCustomFontAtURL:(NSURL *)url {
+  @try {
+    NSNumber *size = nil;
+    [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (size && size.longLongValue > 10 * 1024 * 1024) return nil;
+    NSString *ext = url.pathExtension.lowercaseString;
+    if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"])
+      return nil;
+    // Validate before keeping: must parse as a real font.
+    CFArrayRef descriptors =
+        CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
+    if (!descriptors || CFArrayGetCount(descriptors) == 0) {
+      if (descriptors) CFRelease(descriptors);
+      return nil;
+    }
+    CTFontDescriptorRef first =
+        (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors, 0);
+    NSString *family = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+        first, kCTFontFamilyNameAttribute));
+    CFRelease(descriptors);
+    if (!family.length) return nil;
+    NSString *dest = [TKSettings.customFontDirectory
+        stringByAppendingPathComponent:url.lastPathComponent];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if ([fm fileExistsAtPath:dest]) [fm removeItemAtPath:dest error:nil];
+    if (![fm copyItemAtURL:url
+                     toURL:[NSURL fileURLWithPath:dest] error:nil])
+      return nil;
+    [TKSettings registerCustomFonts];
+    NSLog(@"[Tokify] custom font installed: %@", family);
+    return family;
+  } @catch (NSException *e) {
+    NSLog(@"[Tokify] installCustomFont: %@", e.reason);
+    return nil;
+  }
+}
++ (BOOL)deleteCustomFontFamily:(NSString *)family {
+  BOOL removed = NO;
+  NSFileManager *fm = NSFileManager.defaultManager;
+  for (NSString *file in [fm contentsOfDirectoryAtPath:
+           TKSettings.customFontDirectory error:nil]) {
+    NSURL *url = [NSURL fileURLWithPath:
+        [TKSettings.customFontDirectory stringByAppendingPathComponent:file]];
+    CFArrayRef descriptors =
+        CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
+    if (!descriptors) continue;
+    BOOL match = NO;
+    for (id item in (__bridge NSArray *)descriptors) {
+      NSString *fam = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+          (__bridge CTFontDescriptorRef)item, kCTFontFamilyNameAttribute));
+      if ([fam isEqualToString:family]) match = YES;
+    }
+    CFRelease(descriptors);
+    if (match && [fm removeItemAtPath:url.path error:nil]) removed = YES;
+  }
+  return removed;
+}
++ (UIFont *)bundledFontForFamily:(NSString *)family
+                            size:(CGFloat)size bold:(BOOL)bold {
+  NSArray<NSString *> *names = TKSettings.bundledFontNames[family]
+      ?: TKSettings.customFontMap[family];
+  if (!names) return nil;
+  [TKSettings registerBundledFonts];
+  UIFont *font = [UIFont fontWithName:names[bold ? 1 : 0] size:size];
+  if (!font && bold) font = [UIFont fontWithName:names[0] size:size];
+  return font;
+}
 
 // ------------------------------------------------------------ theme packs
 // Mint is byte-for-byte the original menu palette. A pack sets menu
