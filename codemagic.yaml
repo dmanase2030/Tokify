@@ -1,0 +1,34 @@
+workflows:
+  tokify:
+    name: Tokify IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      groups:
+        - tokify
+    scripts:
+      - name: Theos and tools
+        script: |
+          git clone --recursive https://github.com/theos/theos.git "$CM_BUILD_DIR/theos"
+          echo "THEOS=$CM_BUILD_DIR/theos" >> $CM_ENV
+          brew install make dpkg ldid
+          python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
+      - name: Download IPA
+        script: |
+          chmod +x scripts/fetch-ipa.sh
+          ./scripts/fetch-ipa.sh "$IPA_URL" ipa/tiktok.ipa
+      - name: Build
+        script: |
+          chmod +x scripts/*.sh
+          # Optional: set BUNDLE_ID in the tokify group to your certificate's App ID.
+          # It is baked into the IPA (scripts/pipeline.sh reads it). Leave it unset
+          # to keep TikTok's bundle id.
+          case "${BUNDLE_ID:-}" in
+            "") ;;
+            *[!A-Za-z0-9.-]*) echo "BUNDLE_ID is not a bundle id"; exit 1 ;;
+            *) echo "Building with bundle id $BUNDLE_ID"; export BUNDLE_ID ;;
+          esac
+          gmake release
+    artifacts:
+      - out/*.ipa

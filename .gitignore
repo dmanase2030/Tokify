@@ -1,0 +1,7 @@
+out/
+ipa/*.ipa
+tweak/packages/
+tweak/.theos/
+.theos/
+*.deb
+.DS_Store
