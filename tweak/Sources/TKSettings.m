@@ -2,7 +2,7 @@
 #import "TKData.h"
 #import <math.h>
 
-NSString *const TKVersion = @"1.0.0-beta.17";
+NSString *const TKVersion = @"1.0.0-beta.18";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -56,6 +56,14 @@ NSString *const TKVersion = @"1.0.0-beta.17";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.18": @[
+      @{@"icon": @"dock.rectangle", @"title": @"Tab bar fixed",
+        @"description": @"The capsule is the tab bar's own height again, the centre plus button stays TikTok's own, and labels no longer clip or double. Selected tab in your accent, the rest grey."},
+      @{@"icon": @"textformat", @"title": @"No more ghost text",
+        @"description": @"Caption, font and high-contrast styling only touch the feed now — inbox, profile and settings lists keep TikTok's own text. Comments stay readable on the dark sheet."},
+      @{@"icon": @"capsule", @"title": @"Top capsule wraps the tabs",
+        @"description": @"Following / For You sit visibly on their pill at the right height. If the pill cannot wrap the labels safely, Tokify does not draw it."},
+    ],
     @"1.0.0-beta.17": @[
       @{@"icon": @"shield", @"title": @"Auto-scroll, safely",
         @"description": @"Auto-scroll was the crashing feature. It now checks the feed is on screen, verifies TikTok's advance method, fires once per video, and never advances photo posts. Turn it back on — offences reset with this update."},

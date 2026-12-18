@@ -4,6 +4,40 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.18
+
+- **Tab bar capsule height** — custom-bar container detection took
+  the widest ancestor up to 130pt, drawing a ~2x-height capsule
+  with empty space below labels (feed + inbox screenshots). Now
+  smallest bottom-anchored container, capped at real tab-bar
+  height (<=96 incl. safe area), no frame mutation, no clipping
+  (clipping cut Profile icon top), and no container restyle when
+  a real UITabBar is already styled.
+- **Centre create button** — template-tinting turned the
+  multicolour + pill into a solid accent blob. Create item is
+  excluded from tinting and restored; it stays TikTok's own.
+- **Tab labels** — unique items collected and sorted, selected
+  state detected (trait / tab controller / bold label): selected
+  in accent, unselected grey (faded accent only with
+  colours-in-accent). One label per item coloured; duplicate
+  ghost labels restore to original.
+- **Inbox ghost text** — high-contrast/caption/font styling was
+  position-based and leaked into inbox/profile/settings lists
+  (white text on white, missing names). Caption candidates now
+  style only when the screen proves to be the feed (rail/top
+  tabs detected); font family/size hook scoped to caption +
+  comment ancestors; stained labels restore (restore was
+  previously skipped whenever originals were stored).
+- **Comments readable** — translucent/backgrounds-in-accent
+  darkened the sheet but left black text on black. Sheet-sized
+  containers get a dark scrim and light label/button text
+  (originals stored, restored when off).
+- **Top capsule** — pill background could land on a sibling
+  view and cover Following/For You as a huge empty teal pill.
+  Now common ancestor of the actual labels, fitted to the label
+  row, labels brought to front with readable ink, no clipping;
+  guard failure draws no capsule and restores.
+
 ## 1.0.0-beta.17
 
 - **Auto-scroll crash fixed** — beta 16 video evidence: feedScroll
