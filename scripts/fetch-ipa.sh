@@ -83,6 +83,20 @@ normalize_url() {
       [ -n "$id" ] && [ "$id" != "$url" ] && url="https://drive.google.com/uc?export=download&id=$id" ;;
     *dropbox.com/*dl=0*)
       url="$(printf '%s' "$url" | sed 's/dl=0/dl=1/')" ;;
+    *dropbox.com/*)
+      case "$url" in
+        *dl=1*) ;;
+        *\?*) url="$url&dl=1" ;;
+        *) url="$url?dl=1" ;;
+      esac ;;
+    *drive.google.com/uc?export=view*)
+      url="$(printf '%s' "$url" | sed 's/export=view/export=download/')" ;;
+    *1drv.ms/*|*onedrive.live.com/*)
+      case "$url" in
+        *download=1*) ;;
+        *\?*) url="$url&download=1" ;;
+        *) url="$url?download=1" ;;
+      esac ;;
   esac
   printf '%s' "$url"
 }
