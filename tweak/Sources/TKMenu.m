@@ -1658,7 +1658,7 @@ static UIView *TKLogoTile(CGFloat size) {
   UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:dots];
   row.spacing = 8;
   row.distribution = UIStackViewDistributionEqualSpacing;
-  return [self panelWithTitle:@"Accent colour" hint:@"Recolours the whole menu, right now."
+  return [self panelWithTitle:@"Accent colour" hint:@"Recolours the menu now, TikTok when you close it."
                       current:TKSettings.shared.accentName content:row];
 }
 - (UIView *)saturationPanel {
@@ -1676,7 +1676,7 @@ static UIView *TKLogoTile(CGFloat size) {
   ends.distribution = UIStackViewDistributionEqualSpacing;
   UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[slider, ends]];
   content.axis = UILayoutConstraintAxisVertical;
-  return [self panelWithTitle:@"Saturation" hint:@"How loud the video colours get."
+  return [self panelWithTitle:@"Saturation" hint:@"How loud the accent colour gets in TikTok."
                       current:[NSString stringWithFormat:@"%d%%", (int)TKSettings.shared.saturation]
                       content:content];
 }
@@ -1693,10 +1693,12 @@ static UIView *TKLogoTile(CGFloat size) {
   [[NSNotificationCenter defaultCenter]
       postNotificationName:@"tokify.settingsChanged" object:nil];
   [self rebuild];
-  [self showRestartBanner];
+  [self toast:@"Accent applies in TikTok when you close the menu"];
 }
 - (void)saturationChanged:(UISlider *)slider {
   TKSettings.shared.saturation = slider.value;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
   for (UIView *view in self.stack.arrangedSubviews) {
     UILabel *label = (UILabel *)[self findView:@"panelCurrent" inView:view];
     if (label && [label.text hasSuffix:@"%"])
@@ -1819,7 +1821,7 @@ static UIView *TKLogoTile(CGFloat size) {
   NSDictionary *row = [self findRow:key section:nil];
   [self dismissViewControllerAnimated:YES completion:^{
     [self rebuild];
-    if ([key hasPrefix:@"appearance."]) [self showRestartBanner];
+    // Beta 13: Appearance applies on menu close, no restart needed.
     [self toast:[NSString stringWithFormat:@"%@: %@", row[@"title"], value]];
   }];
 }
