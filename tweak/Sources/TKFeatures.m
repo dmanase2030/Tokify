@@ -104,6 +104,14 @@ static NSMutableDictionary<NSString *, NSNumber *> *TKGroupFired;
 static NSMutableDictionary<NSString *, NSNumber *> *TKGroupSkipped;
 static NSString *TKLastAppliedGroup;
 static NSMutableArray<NSString *> *TKAutoDisabled;
+// Beta 16: first offence quarantines ONLY the crashing group for one
+// launch (toggles stay on); a second launch crash in the same group
+// disables just the most recently changed toggle in it. Whole-app
+// safe mode no longer stacks on top of a recovered group.
+static NSMutableSet<NSString *> *TKQuarantinedGroups;
+static NSString *TKRecoveredGroup;
+static NSString *TKRecoveryMessage;
+static BOOL TKLaunchSequencing = YES;
 static BOOL TKMenuPresented;
 static BOOL TKApplyPending;
 static NSInteger TKScheduleGeneration;
@@ -136,7 +144,6 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *TKGroupKeys(void) {
                      @"feed.hideSuggested"],
     @"walkStyle": @[@"feed.translucentComments",
                     @"accessibility.highContrast",
-                    @"appearance.coloursAccent", @"appearance.bgAccent",
                     @"appearance.captionBackground"],
     @"progress": @[@"features.progressBar", @"features.bookmarkChip"],
     @"overlay": @[@"fun.showClock", @"fun.showBattery"],
@@ -155,54 +162,119 @@ static void TKRecoverFromApplyCrash(void) {
   NSArray<NSString *> *lines = [body componentsSeparatedByString:@"\n"];
   NSString *group = lines.firstObject ?: @"";
   NSTimeInterval at = lines.count > 1 ? lines[1].doubleValue : 0;
-  if (!group.length || NSDate.date.timeIntervalSince1970 - at > 600) return;
-  // Beta 14: a leftover marker is only a crash if the previous launch
-  // never reached a clean resign/background (those clear the marker
-  // now) AND this group has not already been auto-disabled on this
-  // version. Dieu re-enabling a toggle is deliberate: never turn it
-  // off again on the same version, or settings fight the user.
+  if (!group.length || !TKGroupKeys()[group]) return;
+  // Beta 16: a leftover marker means the previous process died inside
+  // this exact group (clean resign/background/terminate clear it, and
+  // each group clears its own marker when it finishes) — whenever
+  // Dieu reopens, not only within 10 minutes. First offence: pause
+  // ONLY this group for this launch, toggles stay ON. That is the
+  // fix for "everything turn off": previously one crash flipped up
+  // to six toggles off AND safe mode paused the rest, and the next
+  // group to crash flipped six more. Second launch crash in the
+  // same group: turn off just the most recently changed toggle in
+  // it (the one Dieu just put on), or its on-toggles if unknown.
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-  NSString *capKey = [NSString stringWithFormat:
-      @"tokify.autoDisabled.%@.%@", TKVersion, group];
-  if ([defaults boolForKey:capKey]) {
-    NSLog(@"[Tokify] marker for %@ ignored (already auto-disabled "
-          @"on %@; re-enable stands)", group, TKVersion);
-    return;
-  }
-  [defaults setBool:YES forKey:capKey];
-  [defaults setObject:[NSString stringWithFormat:@"%@ at %@",
-      group, [NSDateFormatter localizedStringFromDate:
-          [NSDate dateWithTimeIntervalSince1970:at]
-          dateStyle:NSDateFormatterShortStyle
-          timeStyle:NSDateFormatterShortStyle]]
-               forKey:@"tokify.lastAutoDisable"];
+  NSString *offenceKey = [@"tokify.groupOffence." stringByAppendingString:group];
+  NSInteger offences = [defaults integerForKey:offenceKey] + 1;
+  [defaults setInteger:offences forKey:offenceKey];
+  TKRecoveredGroup = group;
+  if (!TKQuarantinedGroups) TKQuarantinedGroups = [NSMutableSet set];
+  [TKQuarantinedGroups addObject:group];
   if (!TKAutoDisabled) TKAutoDisabled = [NSMutableArray array];
-  for (NSString *key in TKGroupKeys()[group] ?: @[]) {
-    if ([TKSettings.shared boolForKey:key]) {
-      // Direct defaults write: no settingsChanged during install.
-      [defaults setBool:NO
-                 forKey:[@"tokify." stringByAppendingString:key]];
-      [TKAutoDisabled addObject:key];
+  if (offences >= 2) {
+    NSString *lastChanged = [defaults stringForKey:@"tokify.lastChangedKey"];
+    NSTimeInterval changedAt = [defaults doubleForKey:@"tokify.lastChangedAt"];
+    NSArray<NSString *> *keys = TKGroupKeys()[group] ?: @[];
+    BOOL targeted = lastChanged && [keys containsObject:lastChanged] &&
+        at - changedAt < 86400 && [TKSettings.shared boolForKey:lastChanged];
+    for (NSString *key in keys) {
+      if (targeted && ![key isEqualToString:lastChanged]) continue;
+      if ([TKSettings.shared boolForKey:key]) {
+        [defaults setBool:NO
+                   forKey:[@"tokify." stringByAppendingString:key]];
+        [TKAutoDisabled addObject:key];
+      }
     }
+    [defaults setObject:[NSString stringWithFormat:@"%@ at %@",
+        group, [NSDateFormatter localizedStringFromDate:
+            [NSDate dateWithTimeIntervalSince1970:at]
+            dateStyle:NSDateFormatterShortStyle
+            timeStyle:NSDateFormatterShortStyle]]
+                 forKey:@"tokify.lastAutoDisable"];
+    TKRecoveryMessage = [NSString stringWithFormat:
+        @"Tokify turned off %@ after it crashed twice. "
+        @"Everything else stayed on. Retry in About > Diagnostics.",
+        TKAutoDisabled.count
+            ? [TKAutoDisabled componentsJoinedByString:@", "] : group];
+  } else {
+    TKRecoveryMessage = [NSString stringWithFormat:
+        @"Tokify paused the %@ group this launch after a crash. "
+        @"Your toggles stayed on.", group];
   }
   [defaults synchronize];
-  NSLog(@"[Tokify] apply crash recovered: group %@ auto-disabled %@",
-        group, TKAutoDisabled);
-  TKCrumb([NSString stringWithFormat:@"auto-disabled group %@", group]);
+  [TKSettings.shared invalidateAllCaches];
+  NSLog(@"[Tokify] apply crash recovered: group %@ offence %ld "
+        @"quarantined, auto-disabled %@",
+        group, (long)offences, TKAutoDisabled);
+  TKCrumb([NSString stringWithFormat:
+      @"recovered group %@ offence %ld disabled %@",
+      group, (long)offences,
+      TKAutoDisabled.count
+          ? [TKAutoDisabled componentsJoinedByString:@","]
+          : @"none"]);
+}
+BOOL TKFeaturesHasRecovery(void) {
+  return TKQuarantinedGroups.count > 0 || TKAutoDisabled.count > 0;
+}
+void TKFeaturesRetryRecovery(void) {
+  // One-tap retry from Diagnostics: re-enable what recovery turned
+  // off, lift the quarantine, clear offences, apply again.
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  for (NSString *key in TKAutoDisabled ?: @[])
+    [defaults setBool:YES forKey:[@"tokify." stringByAppendingString:key]];
+  for (NSString *group in TKQuarantinedGroups ?: @[])
+    [defaults removeObjectForKey:
+        [@"tokify.groupOffence." stringByAppendingString:group]];
+  [defaults synchronize];
+  [TKSettings.shared invalidateAllCaches];
+  TKAutoDisabled = [NSMutableArray array];
+  TKQuarantinedGroups = [NSMutableSet set];
+  TKRecoveredGroup = nil;
+  TKRecoveryMessage = nil;
+  TKCrumb(@"recovery retry tapped");
+  TKToast(@"Tokify: paused group retried, settings back on");
+  TKFeaturesScheduleApply();
 }
 static void TKApplyGroup(NSString *group, void (^work)(void)) {
   TKLastAppliedGroup = group;
+  if ([TKQuarantinedGroups containsObject:group]) {
+    if (!TKGroupSkipped) TKGroupSkipped = [NSMutableDictionary dictionary];
+    TKCountGroup(TKGroupSkipped, group);
+    if (TKLaunchSequencing)
+      TKCrumb([NSString stringWithFormat:@"group %@ quarantined, skipped", group]);
+    NSLog(@"[Tokify] apply group %@ quarantined this launch, skipped", group);
+    return;
+  }
+  if (TKLaunchSequencing)
+    TKCrumb([NSString stringWithFormat:@"group %@ start", group]);
   @try {
     TKMarkerWrite(group);
     work();
     if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
     TKCountGroup(TKGroupFired, group);
+    // Survived a launch apply: the group is proven, forget offences.
+    if (TKLaunchSequencing)
+      [NSUserDefaults.standardUserDefaults removeObjectForKey:
+          [@"tokify.groupOffence." stringByAppendingString:group]];
   } @catch (NSException *e) {
     if (!TKGroupSkipped) TKGroupSkipped = [NSMutableDictionary dictionary];
     TKCountGroup(TKGroupSkipped, group);
     NSLog(@"[Tokify] apply group %@ failed: %@ %@", group, e.name, e.reason);
+    TKCrumb([NSString stringWithFormat:@"group %@ failed %@", group, e.name]);
   }
   TKMarkerClear();
+  if (TKLaunchSequencing)
+    TKCrumb([NSString stringWithFormat:@"group %@ done", group]);
 }
 
 // Crash-loop safe mode (beta 5 crash round 2): @try/@catch cannot catch
@@ -259,7 +331,10 @@ static void TKDetectUpdateLaunch(void) {
   NSString *last = [defaults stringForKey:@"tokify.lastVersion"];
   if (![last isEqualToString:TKVersion]) {
     TKUpdateLaunch = YES;
-    TKUpdatePaused = YES;
+    // Beta 16: never stack update pause on a recovered crash group —
+    // quarantine already isolates the suspect; pausing everything
+    // else is what read as "everything turn off".
+    TKUpdatePaused = TKRecoveredGroup == nil;
     [defaults setObject:TKVersion forKey:@"tokify.lastVersion"];
     [defaults synchronize];
     NSLog(@"[Tokify] first launch of %@ (was %@): stages 2-4 paused "
@@ -285,14 +360,17 @@ void TKFeaturesMenuOpened(void) {
   if (!TKUpdatePaused) return;
   TKUpdatePaused = NO;
   NSLog(@"[Tokify] update pause cleared (menu opened)");
+  // Beta 16: one stage at a time with real pauses between, even on
+  // the menu-open fast path — back-to-back stages meant a crash
+  // could not be attributed and groups piled onto a settling feed.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
       (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
       ^{ TKAdvanceStage(2); });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-      (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
       ^{ TKAdvanceStage(3); });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-      (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      (int64_t)(5.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
       ^{ TKAdvanceStage(4); });
 }
 void TKFeaturesMenuClosed(void) {
@@ -305,24 +383,21 @@ void TKFeaturesMenuClosed(void) {
   // even if some path forgot to mark pending. Also guarantee stages
   // finish: menu open cleared the update pause, so advance any stage
   // that has not run yet, then apply once the menu window is gone.
-  if (!TKSafeMode) {
+  if (!TKSafeMode && TKStage < 4) {
+    // Spaced, not all at once (beta 16 launch sequencing).
     if (TKStage < 2) TKAdvanceStage(2);
-    if (TKStage < 3) TKAdvanceStage(3);
-    if (TKStage < 4) {
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(),
-          ^{ TKAdvanceStage(4); });
-    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+        ^{ TKAdvanceStage(3); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+        ^{ TKAdvanceStage(4); });
   }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
       (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     TKGuarded(@"applyAfterMenuClose", ^{ TKFeaturesApply(); });
   });
-  if (TKAutoDisabled.count) {
-    TKToast([NSString stringWithFormat:
-        @"Tokify turned off %@ after a crash",
-        [TKAutoDisabled componentsJoinedByString:@", "]]);
-  }
+  if (TKRecoveryMessage) TKToast(TKRecoveryMessage);
 }
 static void TKLaunchFlagClear(NSString *why) {
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -337,8 +412,15 @@ static void TKLaunchFlagArm(void) {
   BOOL wasArmed = [defaults boolForKey:@"tokify.launch.inProgress"];
   NSTimeInterval armedAt =
       [defaults doubleForKey:@"tokify.launch.timestamp"];
-  if (wasArmed && armedAt > 0 && now - armedAt < 600) {
+  if (wasArmed && armedAt > 0 && TKRecoveredGroup) {
+    // The crash is already isolated to one quarantined group; whole
+    // safe mode on top paused everything else (beta 16 fix).
+    NSLog(@"[Tokify] previous launch died in group %@; quarantine "
+          @"only, no safe mode", TKRecoveredGroup);
+    TKCrumb(@"quarantine only, no safe mode");
+  } else if (wasArmed && armedAt > 0) {
     TKSafeMode = YES;
+    TKUpdatePaused = NO; // never stack update pause on safe mode
     NSLog(@"[Tokify] SAFE MODE: previous launch died %.0fs in, "
           @"features paused this launch", now - armedAt);
     TKCrumb(@"safe mode entered (previous launch died)");
@@ -455,18 +537,34 @@ static void TKAdvanceStage(NSInteger stage) {
   TKStage = stage;
   NSLog(@"[Tokify] stage %ld", (long)stage);
   TKCrumb([NSString stringWithFormat:@"stage %ld", (long)stage]);
+  // Beta 16: groups run one at a time with pauses between during
+  // launch, each marker-written before and cleared after (TKApplyGroup),
+  // so a launch crash names exactly one group and the feed settles
+  // between surgeries.
   if (stage == 2) {
     TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
-    TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
-    TKMarkerClear();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
+    });
   } else if (stage == 3) {
     TKGuarded(@"stage3.apply", ^{ TKFeaturesApply(); });
   } else if (stage == 4) {
     TKApplyGroup(@"gestures", ^{ TKInstallGestures(); });
-    TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
-    TKApplyGroup(@"reminder", ^{ TKApplyUploadReminder(NO); });
-    TKMarkerClear();
-    TKGuarded(@"stage4.apply", ^{ TKFeaturesApply(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(2.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      TKApplyGroup(@"reminder", ^{ TKApplyUploadReminder(NO); });
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(3.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      TKGuarded(@"stage4.apply", ^{ TKFeaturesApply(); });
+      TKLaunchSequencing = NO;
+      TKCrumb(@"launch sequencing done");
+    });
   }
 }
 
@@ -484,6 +582,7 @@ void TKFeaturesMenuEntriesReady(void) {
   }
   if (TKStage < 1) TKStage = 1;
   TKGuarded(@"stage1.gestures", ^{ TKInstallGestures(); });
+  if (TKRecoveryMessage) TKToast(TKRecoveryMessage);
   NSLog(@"[Tokify] stage 1: menu entries ready, opener %@",
         TKPick(@"features.openGesture"));
 }
@@ -3386,6 +3485,25 @@ void TKFeaturesApply(void) {
   if (UIApplication.sharedApplication.applicationState !=
       UIApplicationStateActive)
     return; // never mutate hierarchy while backgrounding
+  // Beta 16: never walk/restyle under a login/onboarding sheet; the
+  // feed behind it is not settled and tab surgery there was a
+  // launch-crash suspect. Retry shortly; comment sheets do not block.
+  {
+    UIViewController *presented =
+        TKAppWindow().rootViewController.presentedViewController;
+    NSString *name = presented
+        ? NSStringFromClass(presented.class) : @"";
+    if ([name containsString:@"Login"] ||
+        [name containsString:@"Onboard"] ||
+        [name containsString:@"Auth"] ||
+        [name containsString:@"SignIn"]) {
+      TKCrumb(@"apply deferred (login sheet)");
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          ^{ TKFeaturesScheduleApply(); });
+      return;
+    }
+  }
   // Beta 14: never stack applies. Scroll re-apply + menu-close apply
   // + foreground apply could overlap walks over a mutating hierarchy.
   static BOOL TKApplyInProgress;
@@ -3415,8 +3533,15 @@ void TKFeaturesApply(void) {
   TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
   TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
   TKApplyGroup(@"feedScroll", ^{ TKWatchFeedScroll(); });
-  TKMarkerWrite(@"hideChrome");
   TKLastAppliedGroup = @"hideChrome";
+  if ([TKQuarantinedGroups containsObject:@"hideChrome"]) {
+    if (!TKGroupSkipped) TKGroupSkipped = [NSMutableDictionary dictionary];
+    TKCountGroup(TKGroupSkipped, @"hideChrome");
+    if (TKLaunchSequencing)
+      TKCrumb(@"group hideChrome quarantined, skipped");
+  } else {
+  if (TKLaunchSequencing) TKCrumb(@"group hideChrome start");
+  TKMarkerWrite(@"hideChrome");
   @try {
 
   BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn || TKScreenshotOn;
@@ -3732,12 +3857,18 @@ void TKFeaturesApply(void) {
   TKGeometryApply(window, hideRail, hideCaption, hideTabs, hideLive);
   if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
   TKCountGroup(TKGroupFired, @"hideChrome");
+  if (TKLaunchSequencing)
+    [NSUserDefaults.standardUserDefaults
+        removeObjectForKey:@"tokify.groupOffence.hideChrome"];
   } @catch (NSException *e) {
     if (!TKGroupSkipped) TKGroupSkipped = [NSMutableDictionary dictionary];
     TKCountGroup(TKGroupSkipped, @"hideChrome");
     NSLog(@"[Tokify] hideChrome failed: %@ %@", e.name, e.reason);
+    TKCrumb([NSString stringWithFormat:@"group hideChrome failed %@", e.name]);
   }
   TKMarkerClear();
+  if (TKLaunchSequencing) TKCrumb(@"group hideChrome done");
+  }
   TKApplyGroup(@"progress", ^{ TKUpdateProgress(); });
   TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
   TKMarkerClear(); // whole apply survived: no crash to recover from
@@ -4425,6 +4556,16 @@ NSString *TKFeaturesDiagnostics(void) {
       (long)TKStage];
   [out appendFormat:@"Menu open (apply deferred): %@\n",
       TKMenuPresented ? @"yes" : @"no"];
+  [out appendFormat:@"Quarantined this launch: %@\n",
+      TKQuarantinedGroups.count
+          ? [[TKQuarantinedGroups.allObjects
+                sortedArrayUsingSelector:@selector(compare:)]
+                componentsJoinedByString:@", "]
+          : @"none"];
+  [out appendFormat:@"Recovery: %@\n", TKRecoveryMessage ?: @"none"];
+  [out appendFormat:@"Last changed setting: %@\n",
+      [NSUserDefaults.standardUserDefaults
+          stringForKey:@"tokify.lastChangedKey"] ?: @"none"];
   [out appendFormat:@"Auto-disabled after crash: %@\n",
       TKAutoDisabled.count
           ? [TKAutoDisabled componentsJoinedByString:@", "]
@@ -4717,6 +4858,7 @@ void TKFeaturesInstall(void) {
       }
       TKGuarded(@"statsStart", ^{ [TKSettings.shared statsSessionStarted]; });
       if (TKSafeMode) {
+        TKLaunchSequencing = NO;
         NSLog(@"[Tokify] safe mode: skipping stages 2-4");
         return;
       }
@@ -4740,9 +4882,12 @@ void TKFeaturesInstall(void) {
               TKUpdatePaused ? @"yes" : @"no");
         TKUpdatePaused = NO;
         TKAdvanceStage(2);
-        TKAdvanceStage(3);
-        TKAdvanceStage(4);
-        TKFeaturesScheduleApply();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+            ^{ TKAdvanceStage(3); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+            ^{ TKAdvanceStage(4); });
       });
       // Staged launch: no hierarchy mutation in the first seconds;
       // update launches stretch further and pause for menu/30s.
@@ -4751,10 +4896,10 @@ void TKFeaturesInstall(void) {
           (int64_t)(base * NSEC_PER_SEC)), dispatch_get_main_queue(),
           ^{ TKAdvanceStage(2); });
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)((base + 2) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          (int64_t)((base + 3) * NSEC_PER_SEC)), dispatch_get_main_queue(),
           ^{ TKAdvanceStage(3); });
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)((base + 4) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          (int64_t)((base + 6) * NSEC_PER_SEC)), dispatch_get_main_queue(),
           ^{ TKAdvanceStage(4); });
     }];
     // Late load: app may already be active, so didBecomeActive may
@@ -4769,10 +4914,10 @@ void TKFeaturesInstall(void) {
             (int64_t)(base * NSEC_PER_SEC)), dispatch_get_main_queue(),
             ^{ TKAdvanceStage(2); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)((base + 2) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+            (int64_t)((base + 3) * NSEC_PER_SEC)), dispatch_get_main_queue(),
             ^{ TKAdvanceStage(3); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)((base + 4) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+            (int64_t)((base + 6) * NSEC_PER_SEC)), dispatch_get_main_queue(),
             ^{ TKAdvanceStage(4); });
         NSLog(@"[Tokify] staged launch scheduled (late load)");
       }

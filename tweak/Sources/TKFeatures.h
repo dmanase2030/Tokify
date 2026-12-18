@@ -39,5 +39,9 @@ void TKFeaturesAnnounceUpdatePause(void);
 NSString *TKFeaturesDiagnostics(void);
 // Beta 14: save settings + clear crash markers before Restart exit.
 void TKFeaturesPrepareRestart(void);
+// Beta 16 recovery: YES when a group is quarantined/auto-disabled
+// this launch; retry re-enables, lifts quarantine, re-applies.
+BOOL TKFeaturesHasRecovery(void);
+void TKFeaturesRetryRecovery(void);
 
 NS_ASSUME_NONNULL_END
