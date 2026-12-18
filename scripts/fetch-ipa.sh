@@ -51,12 +51,12 @@ check_ipa() {
     echo "Not an IPA: the file is not a zip archive (an IPA is a zip with a Payload folder)." >&2
     return 1
   fi
-  list="$(zip_list "$f")"
+  list="$(zip_list "$f" | tr -d '\r')"
   if [ -z "$list" ]; then
     echo "Not an IPA: the zip directory cannot be read, so the file is truncated or corrupted ($size bytes)." >&2
     return 1
   fi
-  if ! printf '%s\n' "$list" | grep -qE '^Payload/[^/]+\.app/Info\.plist$'; then
+  if ! printf '%s\n' "$list" | grep -qE '^(Payload/)?[^/]+\.app/Info\.plist$'; then
     echo "Not an IPA: it is a zip ($size bytes), but there is no Payload/<App>.app/Info.plist inside." >&2
     echo "First entries in the archive:" >&2
     printf '%s\n' "$list" | head -10 >&2
@@ -65,13 +65,13 @@ check_ipa() {
   fi
   if command -v unzip >/dev/null 2>&1; then
     local plist
-    plist="$(printf '%s\n' "$list" | grep -E '^Payload/[^/]+\.app/Info\.plist$' | head -1)"
+    plist="$(printf '%s\n' "$list" | grep -E '^(Payload/)?[^/]+\.app/Info\.plist$' | head -1)"
     unzip -p "$f" "$plist" >/dev/null 2>&1 || {
       echo "Not an IPA: $plist does not decompress, so the file is truncated or corrupted ($size bytes)." >&2
       return 1
     }
   fi
-  echo "IPA ok: $size bytes, $(printf '%s\n' "$list" | grep -oE '^Payload/[^/]+\.app' | head -1)"
+  echo "IPA ok: $size bytes, $(printf '%s\n' "$list" | grep -oE '^(Payload/)?[^/]+\.app' | head -1)"
 }
 
 normalize_url() {
@@ -103,7 +103,21 @@ normalize_url() {
   printf '%s' "$url"
 }
 
-fetch() { curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 -A "$UA" -o "$2" "$1"; }
+fetch() {
+  # Resumable: a 573MB IPA over a flaky link should continue, not restart.
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if curl -fsSL -C - --retry 3 --retry-all-errors --retry-delay 3 \
+         --connect-timeout 20 --speed-limit 10240 --speed-time 60 \
+         -A "$UA" -o "$2" "$1"; then
+      return 0
+    fi
+    # A resumed range the server rejects (416) means start over clean.
+    [ "$attempt" = 2 ] && rm -f "$2"
+    sleep 3
+  done
+  return 1
+}
 
 main() {
   if [ "${1:-}" = "--check" ]; then
