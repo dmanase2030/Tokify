@@ -956,7 +956,7 @@ static UIView *TKLogoTile(CGFloat size) {
   // Attributed placeholder in muted (not faint): the plain placeholder
   // rendered near-invisible on the card (beta 10 screenshot).
   _searchField.attributedPlaceholder = [[NSAttributedString alloc]
-      initWithString:@"Search all 110 settings"
+      initWithString:@"Search all 112 settings"
           attributes:@{NSForegroundColorAttributeName: TKMuted(),
                        NSFontAttributeName: TKFont(15, UIFontWeightRegular)}];
   _searchField.font = TKFont(15, UIFontWeightRegular);
