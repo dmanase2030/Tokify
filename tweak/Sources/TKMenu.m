@@ -945,7 +945,7 @@ static UIView *TKLogoTile(CGFloat size) {
   // Attributed placeholder in muted (not faint): the plain placeholder
   // rendered near-invisible on the card (beta 10 screenshot).
   _searchField.attributedPlaceholder = [[NSAttributedString alloc]
-      initWithString:@"Search all 111 settings"
+      initWithString:@"Search all 110 settings"
           attributes:@{NSForegroundColorAttributeName: TKMuted(),
                        NSFontAttributeName: TKFont(15, UIFontWeightRegular)}];
   _searchField.font = TKFont(15, UIFontWeightRegular);
@@ -1688,7 +1688,7 @@ static UIView *TKLogoTile(CGFloat size) {
     }
   }
   [self haptic];
-  // Beta 11: accent writes now notify, so the floating button and
+  // Beta 11: accent writes now notify, so the Settings card and
   // TikTok-side accent colours update on menu close like any toggle.
   [[NSNotificationCenter defaultCenter]
       postNotificationName:@"tokify.settingsChanged" object:nil];

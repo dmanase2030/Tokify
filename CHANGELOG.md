@@ -4,6 +4,24 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.12
+
+- **Floating button removed** — Dieu sent the pink button and said
+  "Remove this". The button window, drag, long-press hide and
+  auto-hide are deleted, along with the Features > Auto-hide button
+  row (110 settings now; its stored key is harmless if present).
+  Button opacity stays: that row fades the right rail, not this.
+- **Menu access without it** — Tokify card at the top of TikTok
+  Settings, Tokify row in the profile side drawer, and the open
+  gesture (Features > Open Tokify with, now Shake by default;
+  a stored "Floating button" choice migrates to Shake). Gestures
+  install at stage 1, so they work in safe mode and during the
+  first-launch-of-update pause; Settings/drawer injection was
+  already ungated. Toasts name the Settings/drawer route.
+- **Diagnostics** — Settings card / side drawer injection counts
+  and current opener.
+- Static-checked only until Dieu's device test.
+
 ## 1.0.0-beta.11
 
 - **Tweaks work in TikTok, not just the menu** — Dieu: "the tweaks

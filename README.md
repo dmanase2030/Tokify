@@ -2,7 +2,7 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 11**, built by Dieu.
+request. Version **1.0.0 beta 12**, built by Dieu.
 
 Beta 11 makes the tweaks land in TikTok itself: rail/caption/top
 tabs/tab bar are detected by label + position (not just guessed class
@@ -15,7 +15,7 @@ once unless Mono is selected).
 
 The menu matches the mockup in `docs/mockup.html`, redone in beta 10:
 flat cards (no glow or gradients), sticky header with search across all
-111 settings, a Done bar that is always visible, hero with real status
+110 settings, a Done bar that is always visible, hero with real status
 (features on, changed, version, launch stage) and quick links to Presets,
 Appearance, Diagnostics and What's New, 2-column section cards with
 on-counts, grouped rows with hairlines, seal toggles, picker sheets, a
@@ -24,18 +24,19 @@ was rewritten plain and honest (next-launch and detection limits are
 stated on the row). Icons only, no emoji in the UI. Saved settings,
 keys and defaults are unchanged from beta 9.
 
-Tap the floating Tokify button in TikTok to open the menu. Drag it anywhere;
-long-press hides it until the next launch.
-
-Tokify also lives inside TikTok's own menus: a Tokify card at the top
+There is no floating button (removed in beta 12 at Dieu's request).
+Open the menu from inside TikTok's own menus: a Tokify card at the top
 of the Settings page and a Tokify row in the profile side drawer
-(under "Settings and privacy") open the same menu (toggle: Features >
-Tokify in TikTok menus). Launch is staged for safety (beta 7): button first, then tab
-bar, hierarchy features, then gestures/overlay. On the first launch
-after an update, features wait until you open the menu once (or 30
-seconds of stable runtime), so the app always opens; a toast says so.
-If a launch ever crashes, the next one runs in safe mode (button + menu
-only) instead of crash-looping.
+(under "Settings and privacy") open it (toggle: Features > Tokify in
+TikTok menus), or use the open gesture (Features > Open Tokify with,
+shake by default; two-finger tap / long-press profile tab optional).
+Launch is staged for safety (beta 7): menu entries + gestures first,
+then tab bar, hierarchy features, then overlay/reminder. On the first
+launch after an update, features wait until you open the menu once (or
+30 seconds of stable runtime), so the app always opens; a toast says
+where the menu is. If a launch ever crashes, the next one runs in
+safe mode (Settings/drawer entries + open gesture only) instead of
+crash-looping.
 
 ## What's New rule
 
@@ -60,7 +61,7 @@ pipeline with your decrypted TikTok IPA link, the same way Flytify does:
 3. The `ipa` workflow runs checks, then `build-ipa` on a Mac
    (`m4pro.medium`, Xcode 27.3 — Mac jobs use CircleCI credits): Theos,
    tools, fetch + validate the IPA, `gmake release`, inject.
-4. Download **`tokify-1.0.0-beta.11.ipa`** from the `build-ipa` job's
+4. Download **`tokify-1.0.0-beta.12.ipa`** from the `build-ipa` job's
    **Artifacts** tab (under `tokify-ipa/`). Rename `.zip` to `.ipa` if
    your browser did that.
 
@@ -76,7 +77,7 @@ no `GITHUB_TOKEN` is needed for this build.
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.11.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.12.ipa` as the build artifact.
 
 ### Locally
 
@@ -84,7 +85,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.11.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.12.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
@@ -145,7 +146,7 @@ sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
   when turned off; the bar is restyled in place, never moved, so layout
   and hit areas stay put
 - Hide interface: right rail, caption, top tabs, button opacity, clean
-  mode on two-finger long-press (also hides the floating button)
+  mode on two-finger long-press
 - Confirm like / follow / share (button taps; double-tap like is not
   intercepted), copy description by long-pressing a caption, open links
   in Safari when the in-app browser's URL is discoverable
@@ -185,11 +186,9 @@ sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
   bundles of existing settings + accent, and Save my preset / My preset
   for your own setup. Applying shows the restart banner when appearance
   keys changed; export/reset make it reversible
-- Menu gestures (beta 4): open Tokify with the floating button (default),
-  shake, two-finger tap, or long-press the profile tab; choosing a
-  gesture hides the floating button. Auto-hide button fades it to the
-  edge after 3/5/10 seconds (default Never); tap the faded edge button
-  to bring it back
+- Menu gestures (beta 4, button removed beta 12): open Tokify with
+  shake (default), two-finger tap, or long-press the profile tab, plus
+  the Settings card and side-drawer row
 - Watch stats (beta 4): videos watched (distinct videos seen in feed
   models), time in app, likes given, longest session — About > Watch
   stats, resettable, counted on this phone only and never exported
@@ -204,7 +203,7 @@ sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
   blanked out, restored when the lists are emptied
 - Screenshot mode (beta 4): four-finger tap (toggle in Hide interface)
   or Start screenshot mode hides rail, caption, top tabs, tab bar,
-  progress bar, bookmark chip and floating button; two-finger tap exits,
+  progress bar and bookmark chip; two-finger tap exits,
   and it auto-restores after 30 seconds so it can never stay hidden
 - Profile grid (beta 4): 3/4/5 columns and Square/Tall thumbnails on
   profile collection views only, scoped so the full-screen feed layout
