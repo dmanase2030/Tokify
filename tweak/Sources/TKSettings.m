@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.12";
+NSString *const TKVersion = @"1.0.0-beta.13";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -38,6 +38,14 @@ NSString *const TKVersion = @"1.0.0-beta.12";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.13": @[
+      @{@"icon": @"paintpalette", @"title": @"Appearance changes TikTok",
+        @"description": @"Theme packs and accent now recolour TikTok itself: tab bar, Following / For You, the right rail, follow buttons, captions and the progress bar. Pick Larpz Pink, close the menu, TikTok is pink."},
+      @{@"icon": @"arrow.uturn.backward", @"title": @"Original look comes back",
+        @"description": @"Turn colours-in-accent off or back to defaults and TikTok's original icons, labels and backgrounds are restored. No permanent staining."},
+      @{@"icon": @"stethoscope", @"title": @"Appearance in Diagnostics",
+        @"description": @"About > Diagnostics counts tab, rail, top-tab, caption, avatar and follow tinting from the last apply, so a screenshot proves it landed in TikTok."},
+    ],
     @"1.0.0-beta.12": @[
       @{@"icon": @"eye.slash", @"title": @"Floating button removed",
         @"description": @"The pink floating button is gone, as requested. Open Tokify from the card at the top of TikTok Settings, the Tokify row in the profile side drawer, or your open gesture (shake by default)."},

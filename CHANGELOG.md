@@ -4,6 +4,34 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.13
+
+- **Appearance changes TikTok, not only the menu** — Dieu: "When I
+  add appearance it only change the app". Root cause: accent was set
+  as `tintColor` on buttons, but TikTok's icons are original-rendering
+  images and its labels carry explicit colours, and the tab bar only
+  restyled under new-tab-bar/adaptive/backgrounds. Now theme pack /
+  accent / saturation tint TikTok itself on menu close: tab bar
+  (selected + faded unselected, real `UITabBar` appearance and the
+  custom geometry bar), Following / For You text + capsule, right
+  rail icons (template rendering) + count labels, Follow buttons,
+  story rings/avatar outline, caption background, progress bar,
+  Tokify's Settings card / side drawer badge. Saturation scales the
+  accent TikTok sees.
+- **Restore** — every recoloured view stores its original
+  tint/text/image/font/background/alpha once; colours-in-accent off,
+  opacity 100%, caption Default, high contrast off, new tab bar off
+  and capsule off restore TikTok's original look.
+- **Caption/avatar/profile** — caption size/bold/font/high-contrast
+  apply to geometry-detected caption labels (not only class-matched
+  bars); avatar detection adds label + geometry; profile grid adds a
+  thumbnail-grid fallback when a non-default choice is set.
+- **Honesty** — Appearance no longer shows the restart banner (it
+  applies on menu close); Adaptive description corrected (blurred
+  accent tint, not video-sampled colour).
+- **Diagnostics** — Appearance in TikTok counts per last apply.
+- Static-checked only until Dieu's device test.
+
 ## 1.0.0-beta.12
 
 - **Floating button removed** — Dieu sent the pink button and said
