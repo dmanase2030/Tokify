@@ -41,6 +41,62 @@ static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:
 static BOOL TKSafeMode;
 static BOOL TKSafeModeAnnounced;
 BOOL TKFeaturesSafeMode(void) { return TKSafeMode; }
+
+// Beta 7 staged launch (crash fix redo): launch work no longer fires in
+// one block. Stage 1 = floating button + menu (Tweak.x), stage 2 = tab
+// bar, stage 3 = hierarchy walks/hide, stage 4 = gestures/overlay/
+// reminder. Each stage is logged, so the timing of any crash names the
+// stage. First launch of a new Tokify version pauses stages 2-4 until
+// the menu is opened once or 30s of stable runtime, whichever first.
+static NSInteger TKStage;
+static BOOL TKUpdateLaunch;
+static BOOL TKUpdatePaused;
+static BOOL TKUpdateAnnounced;
+NSInteger TKFeaturesStage(void) { return TKStage; }
+BOOL TKFeaturesUpdatePaused(void) { return TKUpdatePaused; }
+static void TKApplyTabBar(void);
+static void TKInstallGestures(void);
+static void TKApplyUploadReminder(BOOL mayRequestPermission);
+static void TKAdvanceStage(NSInteger stage);
+static void TKDetectUpdateLaunch(void) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  NSString *last = [defaults stringForKey:@"tokify.lastVersion"];
+  if (![last isEqualToString:TKVersion]) {
+    TKUpdateLaunch = YES;
+    TKUpdatePaused = YES;
+    [defaults setObject:TKVersion forKey:@"tokify.lastVersion"];
+    [defaults synchronize];
+    NSLog(@"[Tokify] first launch of %@ (was %@): stages 2-4 paused "
+          @"until menu opened or 30s stable", TKVersion, last ?: @"none");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      if (!TKUpdatePaused) return;
+      TKUpdatePaused = NO;
+      NSLog(@"[Tokify] update pause cleared (30s stable)");
+      TKAdvanceStage(2);
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          ^{ TKAdvanceStage(3); });
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          ^{ TKAdvanceStage(4); });
+    });
+  }
+}
+void TKFeaturesMenuOpened(void) {
+  if (!TKUpdatePaused) return;
+  TKUpdatePaused = NO;
+  NSLog(@"[Tokify] update pause cleared (menu opened)");
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      ^{ TKAdvanceStage(2); });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      ^{ TKAdvanceStage(3); });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      ^{ TKAdvanceStage(4); });
+}
 static void TKLaunchFlagClear(NSString *why) {
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
   if (![defaults boolForKey:@"tokify.launch.inProgress"]) return;
@@ -135,20 +191,74 @@ void TKFeaturesAnnounceSafeMode(void) {
           @"features paused this launch");
 }
 
+void TKFeaturesAnnounceUpdatePause(void) {
+  if (!TKUpdatePaused || TKUpdateAnnounced || TKSafeMode) return;
+  TKUpdateAnnounced = YES;
+  NSLog(@"[Tokify] update-pause toast shown");
+  TKToast(@"Tokify updated: features start after you open the menu");
+}
+
+static void TKAdvanceStage(NSInteger stage) {
+  if (TKSafeMode || TKStage >= stage) return;
+  if (TKUpdatePaused && stage >= 2) {
+    // Wait for menu-open / 30s-stable to clear the pause, then retry.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+        ^{ TKAdvanceStage(stage); });
+    return;
+  }
+  TKStage = stage;
+  NSLog(@"[Tokify] stage %ld", (long)stage);
+  if (stage == 2) {
+    TKGuarded(@"stage2.tabBar", ^{ TKApplyTabBar(); });
+    TKGuarded(@"stage2.profileTabPress", ^{ TKInstallProfileTabPress(); });
+  } else if (stage == 3) {
+    TKGuarded(@"stage3.apply", ^{ TKFeaturesApply(); });
+  } else if (stage == 4) {
+    TKGuarded(@"stage4.gestures", ^{ TKInstallGestures(); });
+    TKGuarded(@"stage4.overlay", ^{ TKUpdateOverlay(); });
+    TKGuarded(@"stage4.reminder", ^{ TKApplyUploadReminder(NO); });
+    TKGuarded(@"stage4.apply", ^{ TKFeaturesApply(); });
+  }
+}
+
 // Swizzle helper: exchanges implementations only when both sides exist.
-static void TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod) {
-  if (!cls) return;
+static BOOL TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod) {
+  if (!cls) return NO;
   Method a = classMethod ? class_getClassMethod(cls, original)
                          : class_getInstanceMethod(cls, original);
   Method b = classMethod ? class_getClassMethod(cls, replacement)
                          : class_getInstanceMethod(cls, replacement);
-  if (!a || !b) return;
-  if (method_getNumberOfArguments(a) != method_getNumberOfArguments(b)) {
-    NSLog(@"[Tokify] swizzle skipped, signature mismatch: %@",
-          NSStringFromSelector(original));
-    return;
+  if (!a || !b) {
+    NSLog(@"[Tokify] hook skipped (missing method): %@ %@",
+          NSStringFromClass(cls), NSStringFromSelector(original));
+    return NO;
   }
-  if (method_getImplementation(a) == method_getImplementation(b)) return;
+  if (method_getNumberOfArguments(a) != method_getNumberOfArguments(b)) {
+    NSLog(@"[Tokify] hook skipped (arg count): %@ %@",
+          NSStringFromClass(cls), NSStringFromSelector(original));
+    return NO;
+  }
+  // Return + argument type classes must match, or the replacement would
+  // corrupt the call. First char of each type encoding is enough here.
+  {
+    char ra[8] = {0}, rb[8] = {0};
+    method_getReturnType(a, ra, sizeof(ra));
+    method_getReturnType(b, rb, sizeof(rb));
+    BOOL typesOK = ra[0] == rb[0];
+    for (unsigned i = 2; typesOK && i < method_getNumberOfArguments(a); i++) {
+      char ta[8] = {0}, tb[8] = {0};
+      method_getArgumentType(a, i, ta, sizeof(ta));
+      method_getArgumentType(b, i, tb, sizeof(tb));
+      typesOK = ta[0] == tb[0];
+    }
+    if (!typesOK) {
+      NSLog(@"[Tokify] hook skipped (type mismatch): %@ %@",
+            NSStringFromClass(cls), NSStringFromSelector(original));
+      return NO;
+    }
+  }
+  if (method_getImplementation(a) == method_getImplementation(b)) return YES;
   // Always write on the target class only, never exchange in place:
   // the replacement may live on a shared superclass/category (e.g. the
   // NSObject feed-filter category hooked onto several response classes),
@@ -168,6 +278,9 @@ static void TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
     class_replaceMethod(target, replacement,
                         replaced ?: originalIMP, method_getTypeEncoding(a));
   }
+  NSLog(@"[Tokify] hook installed: %@ %@",
+        NSStringFromClass(cls), NSStringFromSelector(original));
+  return YES;
 }
 
 static id TKSafeKV(id object, NSString *key) {
@@ -817,8 +930,10 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
 @end
 @implementation UILabel (TKLabels)
 - (void)tk_setText:(NSString *)text {
+  static BOOL inHook;
   @try {
-  if (text && TKOn(@"features.exactCounts") && !TKIsTokifyView(self)) {
+  if (!inHook && text && TKOn(@"features.exactCounts") && !TKIsTokifyView(self)) {
+    inHook = YES;
     NSNumber *exact = TKExactCounts[text];
     if (exact) {
       NSNumberFormatter *formatter = [NSNumberFormatter new];
@@ -826,14 +941,20 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
       NSString *formatted = [formatter stringFromNumber:exact];
       if (formatted) text = formatted;
     }
+    inHook = NO;
   }
-  } @catch (NSException *e) { NSLog(@"[Tokify] setText: %@", e.reason); }
+  } @catch (NSException *e) { inHook = NO; NSLog(@"[Tokify] setText: %@", e.reason); }
   [self tk_setText:text];
 }
 - (void)tk_setFont:(UIFont *)font {
+  static BOOL inHook;
   @try {
-    if (font && !TKIsTokifyView(self)) font = TKTransformedFont(font, self);
-  } @catch (NSException *e) { NSLog(@"[Tokify] setFont: %@", e.reason); }
+    if (!inHook && font && !TKIsTokifyView(self)) {
+      inHook = YES;
+      font = TKTransformedFont(font, self);
+      inHook = NO;
+    }
+  } @catch (NSException *e) { inHook = NO; NSLog(@"[Tokify] setFont: %@", e.reason); }
   [self tk_setFont:font];
 }
 @end
@@ -972,15 +1093,16 @@ static BOOL TKBypassConfirm;
 }
 - (void)tk_viewDidAppear:(BOOL)animated {
   [self tk_viewDidAppear:animated];
-  if (!TKLaunchSettled()) return; // never during splash/launch
-  // Settings entry is just a menu button: allowed in safe mode too.
+  // Settings entry is user-navigated and just a menu button: allowed in
+  // safe mode and during update pause, no settled gate (beta 6 pill
+  // could miss if detection ran too early / class name differed).
   if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
     __weak UIViewController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
       TKGuarded(@"settingsEntry", ^{ TKInjectSettingsEntry(weakSelf); });
     });
   }
-  if (TKSafeMode) return;
+  if (TKSafeMode || TKUpdatePaused || TKStage < 3) return;
   if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
     static NSTimeInterval lastApply;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
@@ -1338,7 +1460,7 @@ static void TKWatchFeedScroll(void) {
 @implementation UIScrollView (TKMotionBlur)
 - (void)tk_setContentOffset:(CGPoint)offset {
   [self tk_setContentOffset:offset];
-  if (!TKSafeMode && TKLaunchSettled() && TKOn(@"fun.motionBlur") &&
+  if (!TKSafeMode && TKStage >= 4 && TKOn(@"fun.motionBlur") &&
       TKWatcher().scrollView == self)
     TKGuarded(@"motionBlur", ^{ [TKWatcher() scrollViewDidScroll]; });
 }
@@ -1523,13 +1645,27 @@ static void TKApplyTabBar(void) {
   BOOL hideShop = TKOn(@"feed.hideShop");
   if (hideShop && !TKRemovedShopVC) {
     NSArray<UIViewController *> *vcs = tabs.viewControllers;
-    if (vcs.count > 3) {
+    // Strict (beta 7): only the expected tab shape, Shop actually
+    // labelled, and Home selected. Anything else: skip + log.
+    NSString *selectedTitle = selected.tabBarItem.title ?: @"";
+    BOOL expectedShape = vcs.count >= 4 && vcs.count <= 6 &&
+        (tabs.selectedIndex == 0 ||
+         [selectedTitle containsString:@"Home"] ||
+         [selectedTitle containsString:@"For You"]);
+    if (!expectedShape) {
+      static BOOL loggedShape;
+      if (!loggedShape) {
+        loggedShape = YES;
+        NSLog(@"[Tokify] hideShop skipped: unexpected tabs (%lu, sel %ld %@)",
+              (unsigned long)vcs.count, (long)tabs.selectedIndex, selectedTitle);
+      }
+    } else if (vcs.count > 3) {
       for (NSUInteger i = 0; i < vcs.count; i++) {
         NSString *title = vcs[i].tabBarItem.title ?: @"";
         NSString *label = vcs[i].tabBarItem.accessibilityLabel ?: @"";
         NSString *className = NSStringFromClass(vcs[i].class);
-        if ([title containsString:@"Shop"] || [label containsString:@"Shop"] ||
-            [className containsString:@"Commerce"] || [className containsString:@"Shop"]) {
+        (void)className;
+        if ([title containsString:@"Shop"] || [label containsString:@"Shop"]) {
           if (tabs.selectedIndex == (NSInteger)i) break; // never yank visible tab
           // Next runloop, re-checked: UIKit aborts on VC removal during
           // its own layout/transition work, and @try cannot catch that.
@@ -1586,6 +1722,17 @@ static void TKApplyTabBar(void) {
   BOOL newTabBar = TKOn(@"appearance.newTabBar");
   BOOL adaptive = TKOn(@"appearance.adaptive");
   BOOL bgAccent = TKOn(@"appearance.bgAccent");
+  if ((newTabBar || adaptive) &&
+      (tabs.viewControllers.count < 4 || tabs.viewControllers.count > 6)) {
+    static BOOL loggedRestyle;
+    if (!loggedRestyle) {
+      loggedRestyle = YES;
+      NSLog(@"[Tokify] tab restyle skipped: unexpected tab count %lu",
+            (unsigned long)tabs.viewControllers.count);
+    }
+    newTabBar = NO;
+    adaptive = NO;
+  }
   if (!objc_getAssociatedObject(bar, TKOrigStyleKey)) {
     objc_setAssociatedObject(bar, TKOrigStyleKey, @[
       bar.backgroundColor ?: NSNull.null, bar.tintColor ?: NSNull.null,
@@ -2149,8 +2296,8 @@ static void TKUpdateOverlay(void) {
 static BOOL TKCleanSessionOn;
 
 void TKFeaturesApply(void) {
-  if (TKSafeMode) return; // crash-loop safe mode: button + menu only
-  if (!TKLaunchSettled()) return;
+  if (TKSafeMode || TKUpdatePaused) return; // button + menu only
+  if (TKStage < 3) return; // walks are stage 3
   UIWindow *window = TKAppWindow();
   if (!window) return;
   TKGuarded(@"applyTabBar", ^{ TKApplyTabBar(); });
@@ -2606,13 +2753,13 @@ static void TKInstallProfileTabPress(void) {
 @end
 
 // ------------------------------------------------- TikTok settings entry
-// "Add the mod menu in the TikTok setting": a Tokify pill anchored in
-// TikTok's own Settings page, next to the floating button. Mutating
-// TikTok's settings table data source is unsafe, so this is an anchored
-// pill in the settings view instead of a fake table row. User-navigated
-// page, well after launch; idempotent via associated-object marker;
-// allowed in safe mode (it only opens the menu).
+// "Add the mod menu in the TikTok setting", redone beta 7: a real Tokify
+// card as the settings table's header (original header preserved below
+// it), bottom pill only as fallback. Detection is broad: class-name
+// fragments, "Settings" title, or known settings row labels in the
+// table. Idempotent, accent-aware, toggle removes it cleanly.
 static const void *TKSettingsEntryKey = &TKSettingsEntryKey;
+static const void *TKSettingsOrigHeaderKey = &TKSettingsOrigHeaderKey;
 
 @interface TKSettingsEntryTarget : NSObject
 @end
@@ -2623,18 +2770,169 @@ static const void *TKSettingsEntryKey = &TKSettingsEntryKey;
 }
 @end
 
-static void TKInjectSettingsEntry(UIViewController *vc) {
-  if (!vc || !vc.view.window) return;
-  if (!TKOn(@"features.settingsEntry")) return;
-  NSString *name = NSStringFromClass(vc.class);
-  if ([name hasPrefix:@"TK"]) return;
-  if (![name containsString:@"Settings"] && ![name containsString:@"Setting"])
-    return;
-  if (objc_getAssociatedObject(vc.view, TKSettingsEntryKey)) return;
-  objc_setAssociatedObject(vc.view, TKSettingsEntryKey, @YES,
-                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+static TKSettingsEntryTarget *TKSettingsTarget(void) {
   static TKSettingsEntryTarget *target;
   if (!target) target = [TKSettingsEntryTarget new];
+  return target;
+}
+
+// Scalloped mint badge, drawn like the menu's section badges.
+static UIImage *TKScallopBadge(CGFloat size) {
+  UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
+  UIBezierPath *path = [UIBezierPath bezierPath];
+  NSInteger bumps = 12;
+  CGPoint centre = CGPointMake(size / 2, size / 2);
+  for (NSInteger i = 0; i < bumps * 2; i++) {
+    CGFloat angle = (CGFloat)i / (bumps * 2) * 2 * M_PI;
+    CGFloat radius = (i % 2 == 0) ? size * 0.48 : size * 0.40;
+    CGPoint point = CGPointMake(centre.x + cos(angle) * radius,
+                                centre.y + sin(angle) * radius);
+    if (i == 0) [path moveToPoint:point];
+    else [path addLineToPoint:point];
+  }
+  [path closePath];
+  [TKSettings.shared.accentColor setFill];
+  [path fill];
+  UIImage *note = [UIImage systemImageNamed:@"music.note"
+      withConfiguration:[UIImageSymbolConfiguration
+          configurationWithPointSize:size * 0.42
+                              weight:UIImageSymbolWeightSemibold]];
+  [note drawInRect:CGRectInset(CGRectMake(0, 0, size, size),
+                                size * 0.27, size * 0.27)
+         blendMode:kCGBlendModeNormal alpha:1];
+  UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+  UIGraphicsEndImageContext();
+  return image;
+}
+
+static UIButton *TKSettingsCard(CGFloat width) {
+  UIButton *card = [UIButton buttonWithType:UIButtonTypeCustom];
+  card.frame = CGRectMake(0, 0, width, 76);
+  card.backgroundColor = [TKSettings colorFromHex:@"#151929"];
+  card.layer.cornerRadius = 16;
+  card.layer.cornerCurve = kCACornerCurveContinuous;
+  card.accessibilityLabel = @"Tokify mod menu";
+  UIImageView *badge = [[UIImageView alloc]
+      initWithImage:TKScallopBadge(44)];
+  badge.frame = CGRectMake(14, 16, 44, 44);
+  badge.userInteractionEnabled = NO;
+  [card addSubview:badge];
+  UILabel *title = [[UILabel alloc] initWithFrame:
+      CGRectMake(70, 14, width - 110, 24)];
+  title.text = @"Tokify";
+  title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+  title.textColor = UIColor.whiteColor;
+  title.userInteractionEnabled = NO;
+  [card addSubview:title];
+  UILabel *subtitle = [[UILabel alloc] initWithFrame:
+      CGRectMake(70, 40, width - 110, 20)];
+  subtitle.text = [NSString stringWithFormat:@"Mod menu · %@",
+      TKSettings.versionLabel];
+  subtitle.font = [UIFont systemFontOfSize:13];
+  subtitle.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+  subtitle.userInteractionEnabled = NO;
+  [card addSubview:subtitle];
+  UIImageView *chevron = [[UIImageView alloc] initWithImage:
+      [UIImage systemImageNamed:@"chevron.right"]];
+  chevron.tintColor = [UIColor colorWithWhite:1 alpha:0.4];
+  chevron.frame = CGRectMake(width - 34, 28, 14, 20);
+  chevron.contentMode = UIViewContentModeScaleAspectFit;
+  chevron.userInteractionEnabled = NO;
+  [card addSubview:chevron];
+  [card addTarget:TKSettingsTarget() action:@selector(openTokify)
+      forControlEvents:UIControlEventTouchUpInside];
+  return card;
+}
+
+static UITableView *TKFindTable(UIView *view, int depth) {
+  if (!view || depth > 8) return nil;
+  if ([view isKindOfClass:UITableView.class]) return (UITableView *)view;
+  for (UIView *sub in [view.subviews copy]) {
+    UITableView *found = TKFindTable(sub, depth + 1);
+    if (found) return found;
+  }
+  return nil;
+}
+
+static BOOL TKLooksLikeSettings(UIViewController *vc) {
+  NSString *name = NSStringFromClass(vc.class);
+  if ([name hasPrefix:@"TK"]) return NO;
+  for (NSString *fragment in @[@"Settings", @"Setting", @"Preferences",
+                               @"PrivacySetting", @"AccountSetting"])
+    if ([name containsString:fragment]) return YES;
+  NSString *title = vc.title ?: vc.navigationItem.title ?: @"";
+  if ([title isEqualToString:@"Settings"] ||
+      [title containsString:@"Settings and privacy"]) return YES;
+  // Known settings row labels in the table (bounded scan).
+  UITableView *table = TKFindTable(vc.view, 0);
+  if (table) {
+    __block BOOL found = NO;
+    __block NSInteger budget = 400;
+    TKWalk(table, 0, ^(UIView *view) {
+      if (found || budget-- <= 0) return;
+      if ([view isKindOfClass:UILabel.class]) {
+        NSString *text = ((UILabel *)view).text ?: @"";
+        for (NSString *label in @[@"Manage account", @"Privacy",
+             @"Notifications", @"Content preferences", @"Log out",
+             @"Switch account"])
+          if ([text isEqualToString:label]) { found = YES; return; }
+      }
+    });
+    if (found) return YES;
+  }
+  return NO;
+}
+
+static void TKRemoveSettingsEntry(UIViewController *vc) {
+  UIView *entry = objc_getAssociatedObject(vc.view, TKSettingsEntryKey);
+  if (!entry) return;
+  UITableView *table = TKFindTable(vc.view, 0);
+  UIView *orig = objc_getAssociatedObject(vc.view, TKSettingsOrigHeaderKey);
+  if (table && [table.tableHeaderView isDescendantOfView:entry.superview ?: entry]) {
+    table.tableHeaderView = (orig == (id)NSNull.null) ? nil : orig;
+  }
+  [entry removeFromSuperview];
+  objc_setAssociatedObject(vc.view, TKSettingsEntryKey, nil,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(vc.view, TKSettingsOrigHeaderKey, nil,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSLog(@"[Tokify] settings entry removed");
+}
+
+static void TKInjectSettingsEntry(UIViewController *vc) {
+  if (!vc || !vc.view.window) return;
+  if (!TKLooksLikeSettings(vc)) return;
+  if (!TKOn(@"features.settingsEntry")) {
+    TKRemoveSettingsEntry(vc);
+    return;
+  }
+  if (objc_getAssociatedObject(vc.view, TKSettingsEntryKey)) return;
+  NSString *name = NSStringFromClass(vc.class);
+  UITableView *table = TKFindTable(vc.view, 0);
+  if (table) {
+    // Header card: Tokify card on top, original header preserved below.
+    CGFloat width = table.bounds.size.width;
+    if (width < 100) width = vc.view.bounds.size.width;
+    UIView *orig = table.tableHeaderView;
+    CGFloat origHeight = orig ? orig.frame.size.height : 0;
+    UIView *container = [[UIView alloc] initWithFrame:
+        CGRectMake(0, 0, width, 76 + 12 + origHeight)];
+    UIButton *card = TKSettingsCard(width - 32);
+    card.frame = CGRectMake(16, 6, width - 32, 76);
+    [container addSubview:card];
+    if (orig) {
+      orig.frame = CGRectMake(0, 88, width, origHeight);
+      [container addSubview:orig];
+    }
+    objc_setAssociatedObject(vc.view, TKSettingsOrigHeaderKey,
+        orig ?: NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(vc.view, TKSettingsEntryKey, container,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    table.tableHeaderView = container;
+    NSLog(@"[Tokify] settings entry injected via header into %@", name);
+    return;
+  }
+  // Fallback: bottom pill (beta 6 behaviour).
   UIButton *pill = [UIButton buttonWithType:UIButtonTypeCustom];
   pill.backgroundColor = TKSettings.shared.accentColor;
   pill.layer.cornerRadius = 22;
@@ -2652,7 +2950,7 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
              forState:UIControlStateNormal];
   pill.tintColor = [TKSettings colorFromHex:@"#0d1a10"];
   pill.accessibilityLabel = @"Tokify mod menu";
-  [pill addTarget:target action:@selector(openTokify)
+  [pill addTarget:TKSettingsTarget() action:@selector(openTokify)
       forControlEvents:UIControlEventTouchUpInside];
   pill.translatesAutoresizingMaskIntoConstraints = NO;
   [vc.view addSubview:pill];
@@ -2664,7 +2962,9 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
     [pill.widthAnchor constraintGreaterThanOrEqualToConstant:190],
   ]];
   [vc.view bringSubviewToFront:pill];
-  NSLog(@"[Tokify] settings entry injected into %@", name);
+  objc_setAssociatedObject(vc.view, TKSettingsEntryKey, pill,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSLog(@"[Tokify] settings entry injected via pill into %@", name);
 }
 
 // ------------------------------------------------------------------ install
@@ -2673,6 +2973,7 @@ void TKFeaturesInstall(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     NSLog(@"[Tokify] installing features");
+    TKGuarded(@"detectUpdate", ^{ TKDetectUpdateLaunch(); });
     TKExactCounts = [NSMutableDictionary dictionary];
     TKAmbiguousCounts = [NSMutableSet set];
     TKDateByKey = [NSMutableDictionary dictionary];
@@ -2717,14 +3018,25 @@ void TKFeaturesInstall(void) {
       TKSwizzle(UIWindow.class, @selector(motionEnded:withEvent:),
                 @selector(tk_motionEnded:withEvent:), NO);
 
-      // Feed response models, only where the class exists in this build.
+      // Feed response models, only where the class exists in this build
+      // and the setter really takes one object argument.
       for (NSString *name in @[@"AWEAwemeResponseModel",
                                @"TTKFeedBaseResponseModel",
                                @"TTKFeedDataResponseResult",
                                @"AWEFeedResponseModel"]) {
         Class cls = NSClassFromString(name);
-        if (cls && [cls instancesRespondToSelector:@selector(setAwemeList:)])
+        if (!cls) {
+          NSLog(@"[Tokify] feed hook skipped (no class): %@", name);
+          continue;
+        }
+        Method m = class_getInstanceMethod(cls, @selector(setAwemeList:));
+        char argType[8] = {0};
+        if (m && method_getNumberOfArguments(m) == 3)
+          method_getArgumentType(m, 2, argType, sizeof(argType));
+        if (m && argType[0] == '@')
           TKSwizzle(cls, @selector(setAwemeList:), @selector(tk_setAwemeList:), NO);
+        else
+          NSLog(@"[Tokify] feed hook skipped (bad signature): %@", name);
       }
     });
 
@@ -2753,7 +3065,7 @@ void TKFeaturesInstall(void) {
       AVPlayer *player = TKCurrentPlayer;
       if (player && player.rate > 0) player.rate = TKDesiredRate();
       TKGuarded(@"settingsChanged", ^{
-        if (!TKSafeMode) {
+        if (!TKSafeMode && TKStage >= 4) {
           TKApplyUploadReminder(YES);
           TKUpdateOverlay();
         }
@@ -2774,6 +3086,8 @@ void TKFeaturesInstall(void) {
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
       [TKSettings.shared statsSessionEnded];
+      [TKOverlayTimer invalidate];
+      TKOverlayTimer = nil;
       TKLaunchFlagClear(@"clean resign active");
     }];
     [[NSNotificationCenter defaultCenter]
@@ -2788,20 +3102,28 @@ void TKFeaturesInstall(void) {
       }
       TKGuarded(@"statsStart", ^{ [TKSettings.shared statsSessionStarted]; });
       if (TKSafeMode) {
-        NSLog(@"[Tokify] safe mode: skipping gestures/overlay/reminder/apply");
+        NSLog(@"[Tokify] safe mode: skipping stages 2-4");
         return;
       }
-      // Hierarchy surgery waits out the splash screen on first launch.
+      if (!first) { // foreground return: re-apply at current stage
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          if (TKStage >= 4) TKGuarded(@"foregroundApply", ^{ TKFeaturesApply(); });
+        });
+        return;
+      }
+      // Staged launch: no hierarchy mutation in the first seconds;
+      // update launches stretch further and pause for menu/30s.
+      NSTimeInterval base = TKUpdateLaunch ? 12 : 5;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)((first ? 2.5 : 0.1) * NSEC_PER_SEC)),
-          dispatch_get_main_queue(), ^{
-        if (TKSafeMode) return;
-        TKGuarded(@"installGestures", ^{ TKInstallGestures(); });
-        TKGuarded(@"updateOverlay", ^{ TKUpdateOverlay(); });
-        TKGuarded(@"uploadReminder", ^{ TKApplyUploadReminder(NO); });
-        TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
-        if (first) NSLog(@"[Tokify] launch work done");
-      });
+          (int64_t)(base * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          ^{ TKAdvanceStage(2); });
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)((base + 2) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          ^{ TKAdvanceStage(3); });
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)((base + 4) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+          ^{ TKAdvanceStage(4); });
     }];
     // Late load: app may already be active, so didBecomeActive may
     // never fire again. Start the settled clock now in that case.
@@ -2810,13 +3132,17 @@ void TKFeaturesInstall(void) {
       TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
       TKGuarded(@"launchFlag", ^{ TKLaunchFlagArm(); });
       if (!TKSafeMode) {
+        NSTimeInterval base = TKUpdateLaunch ? 12 : 5;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-          if (TKSafeMode) return;
-          TKGuarded(@"installGestures", ^{ TKInstallGestures(); });
-          TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
-          NSLog(@"[Tokify] launch work done (late load)");
-        });
+            (int64_t)(base * NSEC_PER_SEC)), dispatch_get_main_queue(),
+            ^{ TKAdvanceStage(2); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)((base + 2) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+            ^{ TKAdvanceStage(3); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)((base + 4) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+            ^{ TKAdvanceStage(4); });
+        NSLog(@"[Tokify] staged launch scheduled (late load)");
       }
     }
   });

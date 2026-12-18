@@ -82,6 +82,7 @@ static void TKPresentMenu(void) {
   }
 }
 static void TKPresentMenuLocked(void) {
+  TKFeaturesMenuOpened(); // clears first-launch-of-update pause
   if (TKMenuWindow) {
     TKMenuWindow.hidden = NO;
     return;
@@ -343,13 +344,17 @@ static void TKAuthenticateIfNeeded(void) {
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
       static BOOL firstActive = YES;
-      NSTimeInterval delay = firstActive ? 2.5 : 0.1;
+      // Stage 1 (button + menu) only after the feed settles; update
+      // launches wait longer. No hierarchy mutation before this.
+      NSTimeInterval delay = firstActive
+          ? (TKFeaturesUpdatePaused() ? 6.0 : 4.0) : 0.1;
       firstActive = NO;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
           (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @try {
           TKInstallFloatingButton();
-          NSLog(@"[Tokify] floating button installed");
+          NSLog(@"[Tokify] stage 1: floating button installed");
+          TKFeaturesAnnounceUpdatePause();
           if (TKFeaturesSafeMode()) {
             NSLog(@"[Tokify] safe mode: app lock + sleep timer paused");
             TKFeaturesAnnounceSafeMode();
@@ -374,9 +379,12 @@ static void TKAuthenticateIfNeeded(void) {
     // First launch may already be active by the time the dylib loads.
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          (int64_t)((TKFeaturesUpdatePaused() ? 6.0 : 4.0) * NSEC_PER_SEC)),
+          dispatch_get_main_queue(), ^{
         @try {
           TKInstallFloatingButton();
+          NSLog(@"[Tokify] stage 1: floating button installed (late load)");
+          TKFeaturesAnnounceUpdatePause();
           if (TKFeaturesSafeMode()) {
             TKFeaturesAnnounceSafeMode();
           } else {

@@ -19,5 +19,12 @@ void TKFeaturesApply(void);
 BOOL TKFeaturesSafeMode(void);
 // One-time safe-mode toast (call after the floating button installs).
 void TKFeaturesAnnounceSafeMode(void);
+// Beta 7 staged launch: stage 1 button+menu, 2 tab bar, 3 hierarchy
+// walks, 4 gestures/overlay/reminder. First launch of a new version
+// pauses stages 2-4 until the menu is opened once or 30s stable.
+NSInteger TKFeaturesStage(void);
+BOOL TKFeaturesUpdatePaused(void);
+void TKFeaturesMenuOpened(void);
+void TKFeaturesAnnounceUpdatePause(void);
 
 NS_ASSUME_NONNULL_END
