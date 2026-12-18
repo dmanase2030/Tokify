@@ -530,7 +530,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *TKVideoByCaption;
 static NSMutableSet<NSString *> *TKAmbiguousCaptions;
 
 static NSString *TKAwemeID(id aweme) {
-  for (NSString *key in @[@"awemeId", @"aweme_id", @"itemId", @"id"]) {
+  for (NSString *key in @[@"itemID", @"awemeId", @"aweme_id", @"itemId", @"id"]) {
     id value = TKSafeKV(aweme, key);
     if ([value isKindOfClass:NSString.class] && [value length] &&
         [[value stringByTrimmingCharactersInSet:
@@ -733,8 +733,11 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
     if (!drop && hideSuggested) {
       NSString *name = NSStringFromClass([aweme class]);
       id suggested = TKSafeKV(aweme, @"isSuggested");
+      // Reference fact: suggested big card is a model flag.
+      id bigCard = TKSafeKV(aweme, @"isUserRecommendBigCard");
       if ([name containsString:@"Suggest"] ||
-          ([suggested isKindOfClass:NSNumber.class] && [suggested boolValue]))
+          ([suggested isKindOfClass:NSNumber.class] && [suggested boolValue]) ||
+          ([bigCard isKindOfClass:NSNumber.class] && [bigCard boolValue]))
         drop = YES;
     }
     if (!drop) [kept addObject:aweme];
@@ -959,10 +962,19 @@ static UIScrollView *TKFeedScrollView(void) {
   return best;
 }
 
+static __weak UIViewController *TKFeedViewController;
 static void TKAdvanceFeed(void) {
   NSTimeInterval now = NSDate.date.timeIntervalSince1970;
   if (now - TKLastAdvance < 2.0) return;
   TKLastAdvance = now;
+  UIViewController *feedVC = TKFeedViewController;
+  if (feedVC && [feedVC respondsToSelector:@selector(scrollToNextVideo)]) {
+    TKGuarded(@"scrollToNextVideo", ^{
+      ((void (*)(id, SEL))objc_msgSend)(feedVC,
+          @selector(scrollToNextVideo));
+    });
+    return;
+  }
   UIScrollView *feed = TKFeedScrollView();
   if (!feed) return;
   CGFloat page = feed.bounds.size.height;
@@ -1258,6 +1270,9 @@ static BOOL TKBypassConfirm;
 }
 - (void)tk_viewDidAppear:(BOOL)animated {
   [self tk_viewDidAppear:animated];
+  if ([NSStringFromClass(self.class) containsString:@"NewFeedTableView"] ||
+      [self respondsToSelector:@selector(scrollToNextVideo)])
+    TKFeedViewController = self;
   // Settings entry is user-navigated and just a menu button: allowed in
   // safe mode and during update pause, no settled gate (beta 6 pill
   // could miss if detection ran too early / class name differed).
@@ -2814,7 +2829,9 @@ void TKFeaturesApply(void) {
     }
     // Caption / bottom bar (username, description, music)
     if (TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar",
-            @"BottomInfoBar", @"FeedInfoBar", @"DescriptionBar"])) {
+            @"BottomInfoBar", @"FeedInfoBar", @"DescriptionBar",
+            @"PlayInteractionAuthor", @"UserNameLabel",
+            @"TTTAttributedLabel"])) {
       TKCountGroup(TKGroupFired, @"captionFound");
       TKSetHiddenByTokify(view, hideCaption);
       // Username label: first label in the bar. The other labels are
@@ -2966,6 +2983,8 @@ void TKFeaturesApply(void) {
       return;
     }
     TKApplyCaptions(view, window);
+    if (hideLive && TKClassContains(view, @[@"LiveFeedEntrance"]))
+      TKSetHiddenByTokify(view, YES);
     // LIVE entry in the top bar area only (not live badges on videos)
     if (hideLive && [view isKindOfClass:UIButton.class]) {
       CGRect frame = [view convertRect:view.bounds toView:window];
@@ -3006,7 +3025,7 @@ void TKFeaturesApply(void) {
     // Avatars
     if ([view isKindOfClass:UIImageView.class] &&
         TKClassContains(view, @[@"Avatar", @"UserIcon", @"ProfileImage",
-            @"HeadImage"]))
+            @"HeadImage", @"BDImageView"]))
       TKStyleAvatar((UIImageView *)view);
     // Pull-to-refresh
     if ([view isKindOfClass:UIScrollView.class] && TKOn(@"features.noPullRefresh")) {
@@ -3677,6 +3696,31 @@ NSString *TKFeaturesDiagnostics(void) {
   return out;
 }
 
+// Reference-fact hooks (BHTikTok/BHTikTokPlusPlus headers, facts only,
+// 2-3 years stale vs TikTok 48.1.0 — every one is class/selector
+// guarded and Diagnostics reports whether it resolved on device).
+@interface NSObject (TKModelLearn)
+- (id)tk_initWithDictionary:(id)dict error:(id *)error;
+- (void)tk_playerWillLoopPlaying:(id)player;
+@end
+@implementation NSObject (TKModelLearn)
+- (id)tk_initWithDictionary:(id)dict error:(id *)error {
+  id model = [self tk_initWithDictionary:dict error:error];
+  // Learn only (counts/dates/bookmarks); never drop or alter models
+  // here — filtering stays in the feed-list hook.
+  if (model && !TKSafeMode)
+    TKGuarded(@"learnModel", ^{ TKLearnFromAweme(model); });
+  return model;
+}
+- (void)tk_playerWillLoopPlaying:(id)player {
+  [self tk_playerWillLoopPlaying:player];
+  // TikTok loops internally; this is the real video-end point.
+  if (!TKSafeMode && !TKOn(@"playback.loop") &&
+      TKOn(@"features.autoScroll"))
+    dispatch_async(dispatch_get_main_queue(), ^{ TKAdvanceFeed(); });
+}
+@end
+
 // ------------------------------------------------------------------ install
 
 void TKFeaturesInstall(void) {
@@ -3798,6 +3842,39 @@ void TKFeaturesInstall(void) {
           TKLogHook([NSString stringWithFormat:
               @"player subclass hooks: %ld", (long)hooked]);
       }
+    });
+
+    TKGuarded(@"referenceHooks", ^{
+      Class aweme = NSClassFromString(@"AWEAwemeModel");
+      if (aweme)
+        TKSwizzle(aweme, @selector(initWithDictionary:error:),
+                  @selector(tk_initWithDictionary:error:), NO);
+      else
+        TKLogHook(@"SKIP no class AWEAwemeModel");
+      Class playerCtl = NSClassFromString(@"AWEPlayVideoPlayerController");
+      if (playerCtl)
+        TKSwizzle(playerCtl, @selector(playerWillLoopPlaying:),
+                  @selector(tk_playerWillLoopPlaying:), NO);
+      else
+        TKLogHook(@"SKIP no class AWEPlayVideoPlayerController");
+      // Probe-only: interaction container hide mechanism. Logged,
+      // not called — exceptArray semantics are unverified on 48.x.
+      Class interaction = NSClassFromString(
+          @"TTKFeedInteractionLegacyMainContainerElement");
+      TKLogHook([NSString stringWithFormat:
+          @"probe TTKFeedInteractionLegacyMainContainerElement: %@",
+          interaction ? @"present" : @"absent"]);
+      Class tabControl = NSClassFromString(@"TikTokFeedTabControl");
+      TKLogHook([NSString stringWithFormat:
+          @"probe TikTokFeedTabControl: %@",
+          tabControl ? @"present" : @"absent"]);
+      Class liveEntrance = NSClassFromString(@"AWELiveFeedEntranceView");
+      TKLogHook([NSString stringWithFormat:
+          @"probe AWELiveFeedEntranceView: %@",
+          liveEntrance ? @"present" : @"absent"]);
+      Class bdImage = NSClassFromString(@"BDImageView");
+      TKLogHook([NSString stringWithFormat:@"probe BDImageView: %@",
+          bdImage ? @"present" : @"absent"]);
     });
 
     [[NSNotificationCenter defaultCenter]
