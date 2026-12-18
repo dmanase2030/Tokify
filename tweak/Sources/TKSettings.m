@@ -3,7 +3,7 @@
 #import <math.h>
 #import <CoreText/CoreText.h>
 
-NSString *const TKVersion = @"1.0.0-beta.18";
+NSString *const TKVersion = @"1.0.0-beta.19";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -57,6 +57,14 @@ NSString *const TKVersion = @"1.0.0-beta.18";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.19": @[
+      @{@"icon": @"textformat", @"title": @"Real fonts, everywhere",
+        @"description": @"Inter, Poppins, Work Sans, Condensed, JetBrains Mono, Playfair and Caveat ship with Tokify, plus system rounded/mono/serif. The font now applies across TikTok — feed, comments, inbox, profile, settings — and text colour is never touched, so nothing goes ghost. Preview each family in the picker."},
+      @{@"icon": @"square.and.arrow.up", @"title": @"Upload your own font",
+        @"description": @"Font > Upload font takes a .ttf or .otf from Files (10MB max). It joins the font list, is selected right away, and stays across launches. Delete it any time in My uploaded fonts."},
+      @{@"icon": @"paintpalette", @"title": @"Colours, remade",
+        @"description": @"One accent engine for tab bar, top tabs, rail, follow buttons, rings, progress, captions, comments and toasts, with proper contrast on dark feed and light inbox alike. More accent swatches, live preview before you close the menu."},
+    ],
     @"1.0.0-beta.18": @[
       @{@"icon": @"dock.rectangle", @"title": @"Tab bar fixed",
         @"description": @"The capsule is the tab bar's own height again, the centre plus button stays TikTok's own, and labels no longer clip or double. Selected tab in your accent, the rest grey."},

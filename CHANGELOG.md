@@ -4,6 +4,38 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.19
+
+- **Font remake** — family + text size now apply across TikTok
+  (feed, comments, inbox, profile, settings), not captions only.
+  Only typeface/relative size change; text colour/shadow/background
+  are never touched by the font hook, so light surfaces cannot go
+  ghost (beta 17/18 lesson). Scale capped 0.8-1.45 relative to each
+  label, transformed fonts never re-scale, caption size/bold stay
+  caption-only, comment size comment-only. Picker previews every
+  family in its own typeface with a TikTok-style sample.
+- **Bundled fonts** — Inter, Poppins, Work Sans, Roboto Condensed,
+  JetBrains Mono, Playfair Display, Caveat (Regular + Bold, latin
+  subsets, ~808KB total), SIL Open Font License 1.1, licences in
+  `docs/font-licenses/`. Stored base64 in `tweak/Fonts/*.ttf.b64`
+  (text-only upload paths); pipeline decodes them into the IPA app
+  bundle as `TokifyFonts/`, .deb installs them under
+  `/Library/Application Support/Tokify/Fonts` and the tweak decodes
+  to Documents on first launch. Registered via
+  CTFontManagerRegisterFontsForURL, guarded.
+- **Upload your own font** — Font > Upload font opens Files for
+  .ttf/.otf (multiple allowed, 10MB cap each), validates by parsing
+  font descriptors (corrupt files rejected with a toast), copies to
+  Documents/TokifyFontsCustom, registers, selects it, and lists it
+  in the font picker with preview across launches. Font > My
+  uploaded fonts deletes; deleting the selected family resets to
+  System. 112 settings now.
+- **Colour remake** — one accent source (theme pack / custom hex,
+  saturation-scaled) with named variants (alpha, on-light darkened,
+  on-dark brightened) and WCAG-contrast ink for text on accent.
+  Accent swatches expanded (11). Diagnostics gains colour-engine
+  and font lines (family, size, labels styled).
+
 ## 1.0.0-beta.18
 
 - **Tab bar capsule height** — custom-bar container detection took
