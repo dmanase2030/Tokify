@@ -106,9 +106,9 @@
         @{@"key":@"draftNotesList",@"title":@"My draft notes",@"desc":@"Your draft notes. TikTok does not expose its drafts",@"icon":@"square.and.pencil",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"uploadReminder",@"title":@"Upload reminder",@"desc":@"Daily 7pm reminder if you have not posted",@"icon":@"bell",@"type":@"t",@"default":@NO,@"options":@[]},
       ]},
-      @{@"id":@"font",@"title":@"Font",@"desc":@"family, size, bold captions",@"icon":@"textformat",@"isNew":@NO,@"sub":@"Typeface and text size for TikTok labels Tokify can reach.",@"rows":@[
-        @{@"key":@"family",@"title":@"Font family",@"desc":@"Typeface for labels Tokify can reach",@"icon":@"textformat",@"type":@"p",@"default":@"System",@"options":@[@"System",@"Rounded",@"Mono",@"Serif"]},
-        @{@"key":@"textSize",@"title":@"Text size",@"desc":@"Text size up or down across the app and this menu",@"icon":@"textformat.size",@"type":@"p",@"default":@"Default",@"options":@[@"Small",@"Default",@"Large",@"Extra large"]},
+      @{@"id":@"font",@"title":@"Font",@"desc":@"family, size, bold captions",@"icon":@"textformat",@"isNew":@NO,@"sub":@"Typeface and text size for feed captions and comments.",@"rows":@[
+        @{@"key":@"family",@"title":@"Font family",@"desc":@"Typeface for feed captions and comments",@"icon":@"textformat",@"type":@"p",@"default":@"System",@"options":@[@"System",@"Rounded",@"Mono",@"Serif"]},
+        @{@"key":@"textSize",@"title":@"Text size",@"desc":@"Text size for feed captions and comments",@"icon":@"textformat.size",@"type":@"p",@"default":@"Default",@"options":@[@"Small",@"Default",@"Large",@"Extra large"]},
         @{@"key":@"boldCaptions",@"title":@"Bold captions",@"desc":@"Make video captions bold",@"icon":@"bold",@"type":@"t",@"default":@YES,@"options":@[]},
       ]},
       @{@"id":@"appicon",@"title":@"App icon",@"desc":@"Home Screen icon, iOS limits",@"icon":@"app",@"isNew":@NO,@"sub":@"What iOS allows here is limited. The rows explain exactly what can change.",@"rows":@[
