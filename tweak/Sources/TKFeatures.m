@@ -27,13 +27,52 @@ static BOOL TKLaunchSettled(void) {
   return TKFirstActiveTime > 0 &&
          NSDate.date.timeIntervalSince1970 - TKFirstActiveTime > 2.0;
 }
+static void TKCrumb(NSString *event);
 static void TKGuarded(NSString *step, void (^work)(void)) {
   @try { work(); }
   @catch (NSException *e) {
     NSLog(@"[Tokify] %@ failed: %@ %@", step, e.name, e.reason);
+    TKCrumb([NSString stringWithFormat:@"guarded %@ failed: %@", step, e.name]);
   }
 }
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
+
+// Beta 15 crash forensics: a persisted ring of the last 20 significant
+// events (launch, stage, menu, settings change, apply, background).
+// Written only on those events, never per scroll/frame, capped and
+// @try-guarded so forensics can never be the crash. After a crash the
+// ring survives in Documents and shows in About > Diagnostics.
+static NSMutableArray<NSString *> *TKBreadcrumbs;
+static NSTimeInterval TKLastApplyTime;
+static NSString *TKBreadcrumbPath(void) {
+  return [NSHomeDirectory() stringByAppendingPathComponent:
+      @"Documents/tokify-breadcrumbs.txt"];
+}
+static void TKCrumb(NSString *event) {
+  if (!event.length) return;
+  @synchronized (TKSettings.shared) {
+    @try {
+      if (!TKBreadcrumbs) {
+        NSString *old = [NSString stringWithContentsOfFile:TKBreadcrumbPath()
+            encoding:NSUTF8StringEncoding error:nil];
+        TKBreadcrumbs = old.length
+            ? [[old componentsSeparatedByString:@"\n"] mutableCopy]
+            : [NSMutableArray array];
+        [TKBreadcrumbs removeObject:@""];
+      }
+      NSDateFormatter *fmt = [NSDateFormatter new];
+      fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+      fmt.dateFormat = @"HH:mm:ss";
+      [TKBreadcrumbs addObject:[NSString stringWithFormat:@"%@ %@",
+          [fmt stringFromDate:NSDate.date], event]];
+      while (TKBreadcrumbs.count > 20)
+        [TKBreadcrumbs removeObjectAtIndex:0];
+      [[TKBreadcrumbs componentsJoinedByString:@"\n"]
+          writeToFile:TKBreadcrumbPath() atomically:YES
+             encoding:NSUTF8StringEncoding error:nil];
+    } @catch (NSException *e) { /* forensics must never crash */ }
+  }
+}
 // Beta 13: the accent TikTok sees. Saturation scales the accent's HSB
 // saturation, so the Saturation slider and theme packs change TikTok's
 // tinted UI too, not only the menu preview.
@@ -149,11 +188,12 @@ static void TKRecoverFromApplyCrash(void) {
   [defaults synchronize];
   NSLog(@"[Tokify] apply crash recovered: group %@ auto-disabled %@",
         group, TKAutoDisabled);
+  TKCrumb([NSString stringWithFormat:@"auto-disabled group %@", group]);
 }
 static void TKApplyGroup(NSString *group, void (^work)(void)) {
   TKLastAppliedGroup = group;
-  TKMarkerWrite(group);
   @try {
+    TKMarkerWrite(group);
     work();
     if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
     TKCountGroup(TKGroupFired, group);
@@ -241,6 +281,7 @@ static void TKDetectUpdateLaunch(void) {
 }
 void TKFeaturesMenuOpened(void) {
   TKMenuPresented = YES;
+  TKCrumb(@"menu opened");
   if (!TKUpdatePaused) return;
   TKUpdatePaused = NO;
   NSLog(@"[Tokify] update pause cleared (menu opened)");
@@ -256,6 +297,7 @@ void TKFeaturesMenuOpened(void) {
 }
 void TKFeaturesMenuClosed(void) {
   TKMenuPresented = NO;
+  TKCrumb(@"menu closed");
   NSLog(@"[Tokify] menu closed");
   TKApplyPending = NO;
   // Beta 11: ALWAYS apply on menu close, not only when a change was
@@ -299,6 +341,7 @@ static void TKLaunchFlagArm(void) {
     TKSafeMode = YES;
     NSLog(@"[Tokify] SAFE MODE: previous launch died %.0fs in, "
           @"features paused this launch", now - armedAt);
+    TKCrumb(@"safe mode entered (previous launch died)");
   }
   [defaults setBool:YES forKey:@"tokify.launch.inProgress"];
   [defaults setDouble:now forKey:@"tokify.launch.timestamp"];
@@ -324,12 +367,20 @@ static void TKRefreshCurrentVideo(void);
 static void TKUpdateOverlay(void);
 static void TKInstallProfileTabPress(void);
 static void TKInjectSettingsEntry(UIViewController *vc);
+
 static void TKInjectSideDrawerEntry(UIViewController *vc);
+// Entry associated-object keys, declared early for viewDidAppear gating.
+static const void *TKSettingsEntryKey = &TKSettingsEntryKey;
+static const void *TKDrawerEntryKey = &TKDrawerEntryKey;
 
 static BOOL TKIsTokifyView(UIView *view) {
   // Our own windows sit above UIWindowLevelNormal; never restyle them.
+  // Beta 15: this runs in hot hooks, so keep it O(1)-ish: window level
+  // first (covers menu/progress/overlay), then a short ancestor check.
+  if (!view) return NO;
   if (view.window && view.window.windowLevel > UIWindowLevelNormal) return YES;
-  for (UIView *v = view; v; v = v.superview)
+  int hops = 0;
+  for (UIView *v = view; v && hops < 5; v = v.superview, hops++)
     if ([NSStringFromClass(v.class) hasPrefix:@"TK"]) return YES;
   return NO;
 }
@@ -387,6 +438,13 @@ void TKFeaturesAnnounceUpdatePause(void) {
 
 static void TKAdvanceStage(NSInteger stage) {
   if (TKSafeMode || TKStage >= stage) return;
+  if (UIApplication.sharedApplication.applicationState ==
+      UIApplicationStateBackground) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+        ^{ TKAdvanceStage(stage); });
+    return;
+  }
   if (TKUpdatePaused && stage >= 2) {
     // Wait for menu-open / 30s-stable to clear the pause, then retry.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
@@ -396,6 +454,7 @@ static void TKAdvanceStage(NSInteger stage) {
   }
   TKStage = stage;
   NSLog(@"[Tokify] stage %ld", (long)stage);
+  TKCrumb([NSString stringWithFormat:@"stage %ld", (long)stage]);
   if (stage == 2) {
     TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
     TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
@@ -586,7 +645,7 @@ static NSString *TKAuthorName(id aweme) {
 }
 
 static NSString *TKAwemeDescription(id aweme) {
-  for (NSString *key in @[@"desc", @"description", @"caption"]) {
+  for (NSString *key in @[@"desc", @"caption"]) {
     id value = TKSafeKV(aweme, key);
     if ([value isKindOfClass:NSString.class] && [value length]) return value;
   }
@@ -600,7 +659,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *TKVideoByCaption;
 static NSMutableSet<NSString *> *TKAmbiguousCaptions;
 
 static NSString *TKAwemeID(id aweme) {
-  for (NSString *key in @[@"itemID", @"awemeId", @"aweme_id", @"itemId", @"id"]) {
+  for (NSString *key in @[@"itemID", @"awemeId", @"aweme_id", @"itemId"]) {
     id value = TKSafeKV(aweme, key);
     if ([value isKindOfClass:NSString.class] && [value length] &&
         [[value stringByTrimmingCharactersInSet:
@@ -628,12 +687,35 @@ static NSNumber *TKAwemeDuration(id aweme) {
 }
 
 static void TKLearnFromAwemeLocked(id aweme);
+static id TKLearnLock(void) {
+  static id lock;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ lock = [NSObject new]; });
+  return lock;
+}
+static BOOL TKLearningWanted(void) {
+  // Beta 15: model learning is KVC-heavy and ran for every model in
+  // every feed list. Only learn when a feature consumes it.
+  return TKOn(@"features.exactCounts") || TKOn(@"features.showDate") ||
+         TKOn(@"features.bookmarkChip") || TKOn(@"features.videoInfo") ||
+         TKOn(@"feed.hideWatched");
+}
 static void TKLearnFromAweme(id aweme) {
+  if (!aweme || !TKLearningWanted()) return;
   // Feed response setters can run on a background queue; the learning
   // dictionaries and stats defaults are not safe for concurrent writes.
-  @synchronized (TKSettings.shared) { TKLearnFromAwemeLocked(aweme); }
+  @synchronized (TKLearnLock()) { TKLearnFromAwemeLocked(aweme); }
 }
 static void TKLearnFromAwemeLocked(id aweme) {
+  // Beta 15: hard caps. Unbounded learning dictionaries grew for the
+  // whole session (memory pressure = jetsam that looks like a crash).
+  if (TKExactCounts.count > 2000) [TKExactCounts removeAllObjects];
+  if (TKAmbiguousCounts.count > 2000) [TKAmbiguousCounts removeAllObjects];
+  if (TKDateByKey.count > 2000) [TKDateByKey removeAllObjects];
+  if (TKAmbiguousDates.count > 2000) [TKAmbiguousDates removeAllObjects];
+  if (TKVideoByCaption.count > 1000) [TKVideoByCaption removeAllObjects];
+  if (TKAmbiguousCaptions.count > 1000)
+    [TKAmbiguousCaptions removeAllObjects];
   NSString *videoID = TKAwemeID(aweme);
   NSString *author = TKAuthorName(aweme);
   NSString *desc = TKAwemeDescription(aweme);
@@ -748,6 +830,17 @@ static NSArray<NSString *> *TKActiveKeywords(void) {
 // it. Response classes vary by build; each is hooked only if it exists.
 static NSArray *TKFilterAwemeList(NSArray *list) {
   if (![list isKindOfClass:NSArray.class]) return list;
+  // Beta 15: no filter and no learning consumer = original list,
+  // untouched. This hook sits on TikTok's feed pipeline.
+  if (!TKLearningWanted() && !TKOn(@"feed.hideLive") &&
+      !TKOn(@"feed.hideSuggested") &&
+      [TKPick(@"feed.keywordFilter") isEqualToString:@"Off"] &&
+      [TKPick(@"feed.hideUnder") doubleValue] <= 0 &&
+      [TKPick(@"feed.hideOver") doubleValue] <= 0 &&
+      !TKOn(@"feed.hideWatched") &&
+      ![NSUserDefaults.standardUserDefaults
+          stringForKey:@"tokify.blockedCreators"].length)
+    return list;
   BOOL hideLive = TKOn(@"feed.hideLive");
   BOOL hideSuggested = TKOn(@"feed.hideSuggested");
   NSArray<NSString *> *keywords = TKActiveKeywords();
@@ -812,6 +905,10 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
     }
     if (!drop) [kept addObject:aweme];
   }
+  // Beta 15: original identity when nothing dropped; never hand
+  // TikTok an empty list it may index into.
+  if (kept.count == list.count) return list;
+  if (!kept.count && list.count) return list;
   return kept;
 }
 
@@ -843,7 +940,20 @@ static __weak AVPlayer *TKObservedPlayer;
 static NSString *TKCurrentAuthor;
 static NSDictionary *TKCurrentInfo;
 
+static float TKDesiredRateUncached(void);
 static float TKDesiredRate(void) {
+  // Beta 15: setRate: is a hot hook; cache for 1s (settings cache
+  // already makes reads cheap, this skips creator lookup too).
+  static float cachedRate = 1.0f;
+  static NSTimeInterval cachedAt;
+  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+  if (!TKHoldSpeedActive && now - cachedAt < 1.0) return cachedRate;
+  float rate = TKDesiredRateUncached();
+  cachedRate = rate;
+  cachedAt = now;
+  return rate;
+}
+static float TKDesiredRateUncached(void) {
   if (TKHoldSpeedActive && TKOn(@"playback.holdSpeed")) return 2.0f;
   // Speed memory: a remembered per-creator speed wins over the global
   // picker, which stays the fallback for everyone else.
@@ -918,7 +1028,7 @@ static void TKEnsureProgressBar(void) {
   [TKProgressTrack addSubview:TKProgressRail];
   [TKProgressTrack addSubview:TKProgressFill];
   static TKProgressTarget *target;
-  target = [TKProgressTarget new];
+  if (!target) target = [TKProgressTarget new];
   [TKProgressTrack addGestureRecognizer:
       [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(scrub:)]];
   [vc.view addSubview:TKProgressTrack];
@@ -980,11 +1090,14 @@ static void TKLayoutProgressBar(void) {
 }
 
 static void TKUpdateProgress(void) {
-  TKRefreshCurrentVideo();
   BOOL show = TKOn(@"features.progressBar") && TKCurrentPlayer &&
               TKCurrentPlayer.rate > 0 && !TKScreenshotOn;
   BOOL chip = TKOn(@"features.bookmarkChip") && !TKScreenshotOn &&
               TKCurrentPlayer != nil;
+  // Beta 15: the 0.25s player tick used to walk the window for the
+  // current author even with progress/chip off. Only refresh when a
+  // visible consumer needs it.
+  if (show || chip) TKRefreshCurrentVideo();
   if (show || chip) TKEnsureProgressBar();
   if (!TKProgressWindow) return;
   TKProgressWindow.hidden = !(show || chip);
@@ -1068,7 +1181,8 @@ static void TKVideoEnded(AVPlayerItem *item) {
 static void TKWatchPlayer(AVPlayer *player) {
   if (TKObservedPlayer == player) return;
   if (TKObservedPlayer && TKTimeObserver)
-    [TKObservedPlayer removeTimeObserver:TKTimeObserver];
+    @try { [TKObservedPlayer removeTimeObserver:TKTimeObserver]; }
+    @catch (NSException *e) { /* player already tearing down */ }
   TKTimeObserver = nil;
   TKObservedPlayer = player;
   if (!player) return;
@@ -1098,7 +1212,16 @@ static void TKWatchPlayer(AVPlayer *player) {
 - (void)tk_play {
   TKCurrentPlayer = self;
   TKPlayerSeen = YES;
-  TKGuarded(@"watchPlayer", ^{ TKWatchPlayer(self); });
+  // Beta 15: play can be called off-main; UIKit work must not run
+  // there. Record now, watch/progress on main.
+  if (NSThread.isMainThread) {
+    TKGuarded(@"watchPlayer", ^{ TKWatchPlayer(self); });
+  } else {
+    __weak AVPlayer *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (weakSelf) TKGuarded(@"watchPlayer", ^{ TKWatchPlayer(weakSelf); });
+    });
+  }
   static const void *mutedKey = &mutedKey;
   if (TKOn(@"playback.startMuted") &&
       !objc_getAssociatedObject(self, mutedKey)) {
@@ -1109,7 +1232,9 @@ static void TKWatchPlayer(AVPlayer *player) {
   TKGuarded(@"playRate", ^{
     float desired = TKDesiredRate();
     if (desired != 1.0f) [self tk_setRate:desired];
-    TKUpdateProgress();
+    if (NSThread.isMainThread) TKUpdateProgress();
+    else dispatch_async(dispatch_get_main_queue(),
+                        ^{ TKUpdateProgress(); });
   });
 }
 - (void)tk_setRate:(float)rate {
@@ -1145,14 +1270,24 @@ static BOOL TKForceCaptionStyle;
 static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   NSString *family = TKPick(@"font.family");
   CGFloat scale = TKTextScale(TKPick(@"font.textSize"));
+  CGFloat captionScale = TKTextScale(TKPick(@"appearance.captionSize"));
+  CGFloat commentScale = TKTextScale(TKPick(@"feed.commentSize"));
+  BOOL boldWanted = TKOn(@"font.boldCaptions");
+  // Beta 15: setFont: fires for every label in TikTok. When nothing
+  // font-related is on, return untouched without walking ancestors.
+  if ([family isEqualToString:@"System"] && scale == 1.0 &&
+      captionScale == 1.0 && commentScale == 1.0 && !boldWanted &&
+      !TKForceCaptionStyle)
+    return font;
   BOOL captionContext = TKForceCaptionStyle ||
-      TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption",
-          @"BottomInfo", @"FeedInfo", @"Description", @"Author", @"UserName"]);
-  if (captionContext)
-    scale *= TKTextScale(TKPick(@"appearance.captionSize"));
-  if (TKAncestorClassContains(label, @[@"Comment"]))
-    scale *= TKTextScale(TKPick(@"feed.commentSize"));
-  BOOL bold = TKOn(@"font.boldCaptions") && captionContext;
+      ((captionScale != 1.0 || boldWanted) &&
+       TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption",
+          @"BottomInfo", @"FeedInfo", @"Description", @"Author", @"UserName"]));
+  if (captionContext) scale *= captionScale;
+  if (commentScale != 1.0 &&
+      TKAncestorClassContains(label, @[@"Comment"]))
+    scale *= commentScale;
+  BOOL bold = boldWanted && captionContext;
   if ([family isEqualToString:@"System"] && scale == 1.0 && !bold) return font;
   CGFloat size = MAX(8, font.pointSize * scale);
   UIFontDescriptor *descriptor = font.fontDescriptor;
@@ -1181,7 +1316,8 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   if (!inHook && text && NSThread.isMainThread && !TKSafeMode &&
       TKOn(@"features.exactCounts") && !TKIsTokifyView(self)) {
     inHook = YES;
-    NSNumber *exact = TKExactCounts[text];
+    NSNumber *exact = nil;
+    @synchronized (TKLearnLock()) { exact = TKExactCounts[text]; }
     if (exact) {
       NSNumberFormatter *formatter = [NSNumberFormatter new];
       formatter.numberStyle = NSNumberFormatterDecimalStyle;
@@ -1350,23 +1486,40 @@ static BOOL TKBypassConfirm;
   // safe mode and during update pause, no settled gate (beta 6 pill
   // could miss if detection ran too early / class name differed).
   if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
-    __weak UIViewController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      TKGuarded(@"settingsEntry", ^{ TKInjectSettingsEntry(weakSelf); });
-      TKGuarded(@"sideDrawerEntry", ^{ TKInjectSideDrawerEntry(weakSelf); });
-      // Drawer rows may only exist after its slide-in animation.
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        TKGuarded(@"sideDrawerEntryRetry",
-                  ^{ TKInjectSideDrawerEntry(weakSelf); });
+    // Beta 15: injection detection used to scan every appearing VC
+    // (settings table walk + six 6000-node drawer label searches).
+    // Throttle per view controller: once per 3s, and never again
+    // once both entries are in. Safe-mode entry still works: the
+    // first appearance of Settings/drawer always attempts.
+    static const void *TKEntryAttemptKey = &TKEntryAttemptKey;
+    NSNumber *lastAttempt =
+        objc_getAssociatedObject(self.view, TKEntryAttemptKey);
+    NSTimeInterval nowAttempt = NSDate.date.timeIntervalSince1970;
+    BOOL entriesIn =
+        objc_getAssociatedObject(self.view, TKSettingsEntryKey) ||
+        objc_getAssociatedObject(self.view, TKDrawerEntryKey);
+    if (!entriesIn &&
+        (!lastAttempt || nowAttempt - lastAttempt.doubleValue > 3.0)) {
+      objc_setAssociatedObject(self.view, TKEntryAttemptKey, @(nowAttempt),
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      __weak UIViewController *weakSelf = self;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        TKGuarded(@"settingsEntry", ^{ TKInjectSettingsEntry(weakSelf); });
+        TKGuarded(@"sideDrawerEntry", ^{ TKInjectSideDrawerEntry(weakSelf); });
+        // Drawer rows may only exist after its slide-in animation.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          TKGuarded(@"sideDrawerEntryRetry",
+                    ^{ TKInjectSideDrawerEntry(weakSelf); });
+        });
       });
-    });
+    }
   }
   if (TKSafeMode || TKUpdatePaused || TKStage < 3) return;
   if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
     static NSTimeInterval lastApply;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-    if (now - lastApply > 0.4) {
+    if (now - lastApply > 1.5) {
       lastApply = now;
       dispatch_async(dispatch_get_main_queue(), ^{
         TKFeaturesScheduleApply();
@@ -1490,8 +1643,12 @@ static void TKAttachCreatorBar(UIView *editor) {
   if ([hashtagChoice isEqualToString:@"Unlimited"]) hashtagCount = 8;
   if (hashtagCount <= 0 && templateCount <= 0) return;
   if (![editor respondsToSelector:@selector(setInputAccessoryView:)]) return;
+  // Beta 15: ONE shared target. Replacing a static target deallocated
+  // the previous one while its buttons still pointed at it (dangling
+  // target = crash on tap). Same class fixed for gestures below.
   static TKCreatorTarget *target;
-  target = [TKCreatorTarget new];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ target = [TKCreatorTarget new]; });
   target.editor = editor;
   UIScrollView *bar = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 390, 46)];
   bar.backgroundColor = [TKSettings colorFromHex:@"#101613"];
@@ -1568,6 +1725,13 @@ static const void *TKOrigShadowKey = &TKOrigShadowKey;
 static const void *TKOrigTitleKey = &TKOrigTitleKey;
 static const void *TKOrigBgKey = &TKOrigBgKey;
 static const void *TKOrigOpacityKey = &TKOrigOpacityKey;
+// Beta 15: distinct keys per purpose. Sharing TKOrigStyleKey between
+// the 9-element tab-bar array and 5-element container arrays could
+// read past the end; TKOrigColorKey held both UIColor and
+// UIRefreshControl on scroll views.
+static const void *TKTabBarStyleKey = &TKTabBarStyleKey;
+static const void *TKContainerStyleKey = &TKContainerStyleKey;
+static const void *TKRefreshControlKey = &TKRefreshControlKey;
 
 // Beta 13 appearance restore plumbing. Every TikTok view Tokify
 // recolours remembers its original tint/text/image/font/background
@@ -1681,16 +1845,36 @@ static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
   }
 }
 
+// Beta 15 lean walk: ONE shared budget per top-level operation.
+// Before, every nested TKWalk(view, 0, ...) reset the budget to 6000,
+// so an apply with nested walks was effectively unbounded over a
+// mutating hierarchy. Budget is armed by TKFeaturesApply (and by the
+// first depth-0 walk when unarmed); nested walks draw from it.
 static NSInteger TKWalkBudget;
+static BOOL TKWalkBudgetArmed;
 static void TKWalk(UIView *view, int depth, void (^visit)(UIView *)) {
-  if (!view || depth > 16) return;
+  if (!view || depth > 14) return;
   if (!NSThread.isMainThread) {
     dispatch_async(dispatch_get_main_queue(), ^{ TKWalk(view, depth, visit); });
     return;
   }
-  if (depth == 0) TKWalkBudget = 6000;
+  if (depth == 0 && !TKWalkBudgetArmed) {
+    TKWalkBudget = 2500;
+    TKWalkBudgetArmed = YES;
+    @try { TKWalk(view, 1, visit); } @catch (NSException *e) {}
+    TKWalkBudgetArmed = NO;
+    return;
+  }
   if (--TKWalkBudget < 0) return; // pathological hierarchy: stop, never hang
-  visit(view);
+  // Hidden subtrees cannot need styling; skipping them also avoids
+  // touching views TikTok is mid-teardown on. (Tokify hides via
+  // alpha, not hidden, so restore paths still see our views.)
+  if (depth > 1 && view.hidden) return;
+  @try { visit(view); }
+  @catch (NSException *e) {
+    NSLog(@"[Tokify] walk visit failed (%@): %@",
+          NSStringFromClass(view.class), e.reason);
+  }
   // Snapshot: visit may mutate the hierarchy (hide/restyle/add blur),
   // and mutating subviews while enumerating them is a crash.
   for (UIView *sub in [view.subviews copy]) TKWalk(sub, depth + 1, visit);
@@ -1774,6 +1958,12 @@ static void TKEnsureLongPress(UIView *view, SEL action) {
     self.blur.alpha = 0;
     return;
   }
+  // Beta 15: setContentOffset fires per frame; blur updates at ~20Hz
+  // and only when the target actually changes (no animate spam).
+  static NSTimeInterval lastBlurTime;
+  NSTimeInterval blurNow = NSDate.date.timeIntervalSince1970;
+  if (blurNow - lastBlurTime < 0.05) return;
+  lastBlurTime = blurNow;
   UIScrollView *scroll = self.scrollView;
   UIWindow *window = TKAppWindow();
   if (!scroll || !window) return;
@@ -1795,6 +1985,9 @@ static void TKEnsureLongPress(UIView *view, SEL action) {
     [window addSubview:self.blur];
   }
   CGFloat target = velocity > 1400 ? MIN(0.35, velocity / 9000.0) : 0;
+  static CGFloat lastBlurAlpha;
+  if (fabs(target - lastBlurAlpha) < 0.03) return;
+  lastBlurAlpha = target;
   [UIView animateWithDuration:target > 0 ? 0.08 : 0.3
                    animations:^{ self.blur.alpha = target; }];
 }
@@ -1825,16 +2018,24 @@ static void TKWatchFeedScroll(void) {
   if (TKSafeMode || TKWatcher().scrollView != self) return;
   if (TKStage >= 4 && TKOn(@"fun.motionBlur"))
     TKGuarded(@"motionBlur", ^{ [TKWatcher() scrollViewDidScroll]; });
-  // Beta 11: when the feed settles on a new video, re-apply so the
-  // new cell's rail/caption/tabs get the same treatment.
-  static NSInteger settleGeneration;
-  NSInteger generation = ++settleGeneration;
-  CGPoint settled = offset;
+  // Beta 15 lean settle detection: this hook fires every scroll frame.
+  // Before, EVERY call scheduled a dispatch_after block (thousands
+  // queued during a fling). Now at most one pending check exists, it
+  // only arms while actually scrolling, and it re-checks dragging /
+  // decelerating before asking for a re-apply.
+  static BOOL settlePending;
+  static CGPoint lastSettleOffset;
+  if (settlePending) { lastSettleOffset = offset; return; }
+  if (!self.isDragging && !self.isDecelerating) return;
+  settlePending = YES;
+  lastSettleOffset = offset;
   __weak UIScrollView *weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-      (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    if (generation != settleGeneration || !weakSelf) return;
-    if (CGPointEqualToPoint(weakSelf.contentOffset, settled))
+      (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    settlePending = NO;
+    UIScrollView *scroll = weakSelf;
+    if (!scroll || scroll.isDragging || scroll.isDecelerating) return;
+    if (CGPointEqualToPoint(scroll.contentOffset, lastSettleOffset))
       TKReapplyThrottled();
   });
 }
@@ -1852,10 +2053,17 @@ static void TKStaggerCell(UIView *cell) {
   CGFloat delay = MIN(0.3, MAX(0, cell.frame.origin.y) / 4000.0);
   cell.alpha = 0;
   cell.transform = CGAffineTransformMakeTranslation(0, 14);
+  __weak UIView *weakCell = cell;
   [UIView animateWithDuration:0.35 delay:delay options:0 animations:^{
-    cell.alpha = 1;
-    cell.transform = CGAffineTransformIdentity;
-  } completion:nil];
+    weakCell.alpha = 1;
+    weakCell.transform = CGAffineTransformIdentity;
+  } completion:^(BOOL done) {
+    // A reused cell must never stay invisible/transformed.
+    if (!done) {
+      weakCell.alpha = 1;
+      weakCell.transform = CGAffineTransformIdentity;
+    }
+  }];
 }
 
 @interface UITableViewCell (TKStagger)
@@ -1864,8 +2072,10 @@ static void TKStaggerCell(UIView *cell) {
 @implementation UITableViewCell (TKStagger)
 - (void)tk_didMoveToWindow {
   [self tk_didMoveToWindow];
+  // Beta 15: NO re-apply from cell appearance. Every cell entering a
+  // window used to schedule a full hierarchy apply; scroll-settle +
+  // viewDidAppear + menu-close cover new screens leanly.
   TKStaggerCell(self);
-  if (self.window) TKReapplyThrottled();
 }
 @end
 
@@ -1877,7 +2087,6 @@ static void TKStaggerCell(UIView *cell) {
   [self tk_didMoveToWindow];
   // Full-screen feed cells are not lists; leave them alone.
   if (self.bounds.size.height <= 260) TKStaggerCell(self);
-  if (self.window) TKReapplyThrottled();
 }
 @end
 
@@ -1978,6 +2187,7 @@ static void TKApplyUploadReminder(BOOL mayRequestPermission) {
 // ---------------------------------------------------------------- tab bar
 
 static __weak UITabBarController *TKTabController;
+static __weak UITabBarController *TKRemovedShopController;
 static UIViewController *TKRemovedShopVC;
 static UITabBarItem *TKRemovedShopItem;
 static NSInteger TKRemovedShopIndex = -1;
@@ -2008,6 +2218,14 @@ static void TKApplyTabBar(void) {
   if (!window) return;
   UITabBarController *tabs = TKFindTabController(window.rootViewController);
   if (!tabs) return;
+  if (TKRemovedShopVC && TKRemovedShopController != tabs) {
+    // Account switch / controller rebuild: stale shop state must not
+    // be reinserted into a new controller.
+    TKRemovedShopVC = nil;
+    TKRemovedShopItem = nil;
+    TKRemovedShopIndex = -1;
+    TKRemovedShopController = nil;
+  }
   TKTabController = tabs;
   // Never do tab surgery under a presented sheet (login/onboarding is
   // exactly when round-2 crashed), mid-transition, or off-window.
@@ -2064,6 +2282,7 @@ static void TKApplyTabBar(void) {
                   tabs.selectedViewController == shopVC) return;
               NSInteger before = tabs.selectedIndex;
               TKRemovedShopVC = shopVC;
+              TKRemovedShopController = tabs;
               TKRemovedShopItem = shopVC.tabBarItem;
               TKRemovedShopIndex = shopIndex;
               NSMutableArray *kept = [tabs.viewControllers mutableCopy];
@@ -2094,6 +2313,7 @@ static void TKApplyTabBar(void) {
         TKRemovedShopVC = nil;
         TKRemovedShopItem = nil;
         TKRemovedShopIndex = -1;
+        TKRemovedShopController = nil;
       });
     });
   }
@@ -2120,8 +2340,8 @@ static void TKApplyTabBar(void) {
     newTabBar = NO;
     adaptive = NO;
   }
-  if (!objc_getAssociatedObject(bar, TKOrigStyleKey)) {
-    objc_setAssociatedObject(bar, TKOrigStyleKey, @[
+  if (!objc_getAssociatedObject(bar, TKTabBarStyleKey)) {
+    objc_setAssociatedObject(bar, TKTabBarStyleKey, @[
       bar.backgroundColor ?: NSNull.null, bar.tintColor ?: NSNull.null,
       bar.unselectedItemTintColor ?: NSNull.null, @(bar.layer.cornerRadius),
       @(bar.layer.borderWidth),
@@ -2189,7 +2409,7 @@ static void TKApplyTabBar(void) {
       bar.clipsToBounds = YES;
     } else {
       // Restore shape when New tab bar is switched back off.
-      NSArray *orig = objc_getAssociatedObject(bar, TKOrigStyleKey);
+      NSArray *orig = objc_getAssociatedObject(bar, TKTabBarStyleKey);
       if (orig) {
         bar.layer.cornerRadius = [orig[3] doubleValue];
         bar.layer.borderWidth = [orig[4] doubleValue];
@@ -2199,7 +2419,7 @@ static void TKApplyTabBar(void) {
       }
     }
   } else {
-    NSArray *orig = objc_getAssociatedObject(bar, TKOrigStyleKey);
+    NSArray *orig = objc_getAssociatedObject(bar, TKTabBarStyleKey);
     if (orig) {
       bar.backgroundColor = orig[0] == NSNull.null ? nil : orig[0];
       bar.tintColor = orig[1] == NSNull.null ? nil : orig[1];
@@ -2209,8 +2429,10 @@ static void TKApplyTabBar(void) {
       bar.layer.borderColor =
           orig[5] == NSNull.null ? nil : (__bridge CGColorRef)orig[5];
       bar.clipsToBounds = [orig[6] boolValue];
-      bar.standardAppearance = orig[7] == NSNull.null ? nil : orig[7];
-      bar.scrollEdgeAppearance = orig[8] == NSNull.null ? nil : orig[8];
+      if (orig.count > 7)
+        bar.standardAppearance = orig[7] == NSNull.null ? nil : orig[7];
+      if (orig.count > 8)
+        bar.scrollEdgeAppearance = orig[8] == NSNull.null ? nil : orig[8];
     }
   }
   if (!TKDefaultTabApplied && tabs.viewControllers.count > 1) {
@@ -2323,8 +2545,17 @@ static void TKApplyCommentTools(UIView *view) {
                 [view isKindOfClass:UICollectionViewCell.class];
   if (!isCell) return;
   if (!TKClassContains(view, @[@"Comment"])) return;
-  NSArray<NSString *> *highlight = TKWordList(@"tokify.commentKeywords");
-  NSArray<NSString *> *hide = TKWordList(@"tokify.commentHideWords");
+  // Beta 15: word lists parsed once per 5s, not per comment cell.
+  static NSArray<NSString *> *highlightCache, *hideCache;
+  static NSTimeInterval wordCacheAt;
+  NSTimeInterval wordNow = NSDate.date.timeIntervalSince1970;
+  if (wordNow - wordCacheAt > 5) {
+    wordCacheAt = wordNow;
+    highlightCache = TKWordList(@"tokify.commentKeywords");
+    hideCache = TKWordList(@"tokify.commentHideWords");
+  }
+  NSArray<NSString *> *highlight = highlightCache;
+  NSArray<NSString *> *hide = hideCache;
   if (!highlight.count && !hide.count) {
     TKSetHiddenByTokify(view, NO);
     UIColor *orig = objc_getAssociatedObject(view, TKCommentBgKey);
@@ -2463,7 +2694,9 @@ static void TKBookmarkCurrent(void) {
       if (label.text.length > 12) { caption = label.text; break; }
     if (!caption && labels.count > 1) caption = labels[1].text;
   });
-  NSDictionary *info = caption ? TKVideoByCaption[caption] : nil;
+  NSDictionary *info = nil;
+  if (caption)
+    @synchronized (TKLearnLock()) { info = TKVideoByCaption[caption]; }
   NSMutableDictionary *bookmark = [NSMutableDictionary dictionary];
   bookmark[@"author"] = info[@"author"] ?: author ?: @"";
   bookmark[@"caption"] = info[@"caption"] ?: caption ?: @"";
@@ -2484,7 +2717,7 @@ static void TKBookmarkCurrent(void) {
 static void TKRefreshCurrentVideo(void) {
   static NSTimeInterval lastRefresh;
   NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-  if (now - lastRefresh < 0.8) return;
+  if (now - lastRefresh < 2.0) return;
   lastRefresh = now;
   UIWindow *window = TKAppWindow();
   if (!window) return;
@@ -2516,7 +2749,9 @@ static void TKRefreshCurrentVideo(void) {
       if (label.text.length > 12) { caption = label.text; break; }
     if (!caption && labels.count > 1) caption = labels[1].text;
   });
-  NSDictionary *info = caption ? TKVideoByCaption[caption] : nil;
+  NSDictionary *info = nil;
+  if (caption)
+    @synchronized (TKLearnLock()) { info = TKVideoByCaption[caption]; }
   TKCurrentInfo = info;
   TKCurrentAuthor = info[@"author"] ?: author;
 }
@@ -2678,7 +2913,7 @@ static void TKUpdateOverlay(void) {
         [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
     TKOverlayPill.accessibilityLabel = @"Tokify clock and battery";
     static TKOverlayTarget *target;
-    target = [TKOverlayTarget new];
+    if (!target) target = [TKOverlayTarget new];
     [TKOverlayPill addGestureRecognizer:
         [[UIPanGestureRecognizer alloc] initWithTarget:target
                                                 action:@selector(pan:)]];
@@ -2981,8 +3216,8 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
     CGRect pf = [topTabParent convertRect:topTabParent.bounds toView:window];
     if (pf.size.height >= 24 && pf.size.height <= 64 &&
         pf.size.width < w * 0.95) {
-      if (!objc_getAssociatedObject(topTabParent, TKOrigStyleKey)) {
-        objc_setAssociatedObject(topTabParent, TKOrigStyleKey, @[
+      if (!objc_getAssociatedObject(topTabParent, TKContainerStyleKey)) {
+        objc_setAssociatedObject(topTabParent, TKContainerStyleKey, @[
           topTabParent.backgroundColor ?: NSNull.null,
           @(topTabParent.layer.cornerRadius),
           @(topTabParent.layer.borderWidth),
@@ -3007,7 +3242,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
             : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
         topTabParent.clipsToBounds = YES;
       } else {
-        NSArray *orig = objc_getAssociatedObject(topTabParent, TKOrigStyleKey);
+        NSArray *orig = objc_getAssociatedObject(topTabParent, TKContainerStyleKey);
         if (orig) {
           topTabParent.backgroundColor =
               orig[0] == NSNull.null ? nil : orig[0];
@@ -3025,8 +3260,8 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
     BOOL newTabBar = TKOn(@"appearance.newTabBar");
     BOOL adaptive = TKOn(@"appearance.adaptive");
     BOOL bgAccent = TKOn(@"appearance.bgAccent");
-    if (!objc_getAssociatedObject(tabContainer, TKOrigStyleKey)) {
-      objc_setAssociatedObject(tabContainer, TKOrigStyleKey, @[
+    if (!objc_getAssociatedObject(tabContainer, TKContainerStyleKey)) {
+      objc_setAssociatedObject(tabContainer, TKContainerStyleKey, @[
         tabContainer.backgroundColor ?: NSNull.null,
         @(tabContainer.layer.cornerRadius),
         @(tabContainer.layer.borderWidth),
@@ -3051,7 +3286,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
             : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
         tabContainer.clipsToBounds = YES;
       } else {
-        NSArray *orig = objc_getAssociatedObject(tabContainer, TKOrigStyleKey);
+        NSArray *orig = objc_getAssociatedObject(tabContainer, TKContainerStyleKey);
         if (orig) {
           tabContainer.layer.cornerRadius = [orig[1] doubleValue];
           tabContainer.layer.borderWidth = [orig[2] doubleValue];
@@ -3061,7 +3296,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         }
       }
     } else {
-      NSArray *orig = objc_getAssociatedObject(tabContainer, TKOrigStyleKey);
+      NSArray *orig = objc_getAssociatedObject(tabContainer, TKContainerStyleKey);
       if (orig) {
         tabContainer.backgroundColor = orig[0] == NSNull.null ? nil : orig[0];
         tabContainer.layer.cornerRadius = [orig[1] doubleValue];
@@ -3116,9 +3351,27 @@ static void TKFeaturesScheduleApply(void) {
 static void TKReapplyThrottled(void) {
   if (TKSafeMode || TKUpdatePaused || TKStage < 3 || TKMenuPresented)
     return;
+  if (UIApplication.sharedApplication.applicationState !=
+      UIApplicationStateActive)
+    return;
+  UIScrollView *feed = TKWatcher().scrollView;
+  if (feed && (feed.isDragging || feed.isDecelerating)) return;
   static NSTimeInterval last;
+  static BOOL trailingPending;
   NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-  if (now - last < 1.6) return;
+  if (now - last < 2.5) {
+    // One trailing apply so the final screen still gets styled,
+    // without stacking applies during a scroll session.
+    if (!trailingPending) {
+      trailingPending = YES;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        trailingPending = NO;
+        TKReapplyThrottled();
+      });
+    }
+    return;
+  }
   last = now;
   TKFeaturesScheduleApply();
 }
@@ -3130,17 +3383,35 @@ void TKFeaturesApply(void) {
   if (TKSafeMode || TKUpdatePaused) return; // menu entries only
   if (TKStage < 3) return; // walks are stage 3
   if (TKMenuPresented) { TKApplyPending = YES; return; }
+  if (UIApplication.sharedApplication.applicationState !=
+      UIApplicationStateActive)
+    return; // never mutate hierarchy while backgrounding
   // Beta 14: never stack applies. Scroll re-apply + menu-close apply
   // + foreground apply could overlap walks over a mutating hierarchy.
   static BOOL TKApplyInProgress;
   if (TKApplyInProgress) { TKApplyPending = YES; return; }
   TKApplyInProgress = YES;
   TKApplyCount++;
+  TKLastApplyTime = NSDate.date.timeIntervalSince1970;
+  // One shared walk budget for the whole apply (main + geometry +
+  // nested walks), armed here and disarmed at the end.
+  TKWalkBudget = 3500;
+  TKWalkBudgetArmed = YES;
+  static NSTimeInterval lastApplyCrumb;
+  if (TKLastApplyTime - lastApplyCrumb > 15) {
+    lastApplyCrumb = TKLastApplyTime;
+    TKCrumb([NSString stringWithFormat:@"apply #%ld stage %ld",
+        (long)TKApplyCount, (long)TKStage]);
+  }
   TKAppearTabTinted = 0;
   TKAppearAvatars = 0;
   TKAppearProfileGrids = 0;
   UIWindow *window = TKAppWindow();
-  if (!window) { TKApplyInProgress = NO; return; }
+  if (!window) {
+    TKWalkBudgetArmed = NO;
+    TKApplyInProgress = NO;
+    return;
+  }
   TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
   TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
   TKApplyGroup(@"feedScroll", ^{ TKWatchFeedScroll(); });
@@ -3256,13 +3527,15 @@ void TKFeaturesApply(void) {
                 stringByReplacingOccurrencesOfString:@"@" withString:@""]
                 lowercaseString];
             NSMutableSet<NSNumber *> *matches = [NSMutableSet set];
-            for (UILabel *label in barLabels) {
-              if (label == username || !label.text.length) continue;
-              NSNumber *byPair = TKDateByKey[
-                  [author stringByAppendingFormat:@"\n%@", label.text]];
-              if (byPair) [matches addObject:byPair];
-              NSNumber *byDesc = TKDateByKey[label.text];
-              if (byDesc) [matches addObject:byDesc];
+            @synchronized (TKLearnLock()) {
+              for (UILabel *label in barLabels) {
+                if (label == username || !label.text.length) continue;
+                NSNumber *byPair = TKDateByKey[
+                    [author stringByAppendingFormat:@"\n%@", label.text]];
+                if (byPair) [matches addObject:byPair];
+                NSNumber *byDesc = TKDateByKey[label.text];
+                if (byDesc) [matches addObject:byDesc];
+              }
             }
             // Only an unambiguous single date is ever shown.
             if (matches.count == 1)
@@ -3439,7 +3712,7 @@ void TKFeaturesApply(void) {
     if ([view isKindOfClass:UIScrollView.class] && TKOn(@"features.noPullRefresh")) {
       UIScrollView *scroll = (UIScrollView *)view;
       if (scroll.refreshControl) {
-        objc_setAssociatedObject(scroll, TKOrigColorKey, scroll.refreshControl,
+        objc_setAssociatedObject(scroll, TKRefreshControlKey, scroll.refreshControl,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         scroll.refreshControl = nil;
       }
@@ -3468,6 +3741,7 @@ void TKFeaturesApply(void) {
   TKApplyGroup(@"progress", ^{ TKUpdateProgress(); });
   TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
   TKMarkerClear(); // whole apply survived: no crash to recover from
+  TKWalkBudgetArmed = NO;
   TKApplyInProgress = NO;
   if (TKApplyPending) {
     TKApplyPending = NO;
@@ -3604,7 +3878,7 @@ static void TKInstallGestures(void) {
   objc_setAssociatedObject(window, TKGestureKey, @YES,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   static TKGestureTarget *target;
-  target = [TKGestureTarget new];
+  if (!target) target = [TKGestureTarget new];
   UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc]
       initWithTarget:target action:@selector(holdSpeed:)];
   hold.minimumPressDuration = 0.45;
@@ -3693,7 +3967,6 @@ static void TKInstallProfileTabPress(void) {
 // it), bottom pill only as fallback. Detection is broad: class-name
 // fragments, "Settings" title, or known settings row labels in the
 // table. Idempotent, accent-aware, toggle removes it cleanly.
-static const void *TKSettingsEntryKey = &TKSettingsEntryKey;
 static const void *TKSettingsOrigHeaderKey = &TKSettingsOrigHeaderKey;
 
 @interface TKSettingsEntryTarget : NSObject
@@ -3803,7 +4076,7 @@ static BOOL TKLooksLikeSettings(UIViewController *vc) {
   UITableView *table = TKFindTable(vc.view, 0);
   if (table) {
     __block BOOL found = NO;
-    __block NSInteger budget = 400;
+    __block NSInteger budget = 250;
     TKWalk(table, 0, ^(UIView *view) {
       if (found || budget-- <= 0) return;
       if ([view isKindOfClass:UILabel.class]) {
@@ -3930,8 +4203,6 @@ static void TKInjectSettingsEntry(UIViewController *vc) {
 // name plus a label); row injected below "Settings and privacy" inside
 // the drawer's scroll content so it positions naturally and never
 // covers existing rows. Idempotent, guarded, logged.
-static const void *TKDrawerEntryKey = &TKDrawerEntryKey;
-
 static UILabel *TKFindLabel(UIView *root, NSString *text, NSInteger *budget) {
   if (!root || *budget <= 0) return nil;
   (*budget)--;
@@ -3984,12 +4255,21 @@ static void TKInjectSideDrawerEntry(UIViewController *vc) {
   NSArray<NSString *> *labels = @[@"Balance", @"Activity center",
       @"Settings and privacy", @"Offline videos", @"Your QR code",
       @"TikTok Studio"];
+  // Beta 15: ONE bounded pass for all labels (was six 6000-node
+  // searches on every appearing view controller).
   NSMutableDictionary<NSString *, UILabel *> *found =
       [NSMutableDictionary dictionary];
-  for (NSString *label in labels) {
-    NSInteger budget = 6000;
-    UILabel *hit = TKFindLabel(vc.view, label, &budget);
-    if (hit) found[label] = hit;
+  {
+    NSSet<NSString *> *wanted = [NSSet setWithArray:labels];
+    __block NSInteger budget = 1500;
+    TKWalk(vc.view, 0, ^(UIView *view) {
+      if (budget-- <= 0 || found.count >= wanted.count) return;
+      if ([view isKindOfClass:UILabel.class]) {
+        NSString *text = ((UILabel *)view).text ?: @"";
+        if ([wanted containsObject:text] && !found[text])
+          found[text] = (UILabel *)view;
+      }
+    });
   }
   BOOL core = found[@"Balance"] && found[@"Activity center"] &&
               found[@"Settings and privacy"];
@@ -4074,6 +4354,7 @@ static NSString *TKApplyBlockedReason(void) {
 // auto-disable on the next launch). Caller then exit(0)s; iOS has no
 // public self-relaunch, so the user reopens TikTok to apply.
 void TKFeaturesPrepareRestart(void) {
+  TKCrumb(@"deliberate restart");
   TKMarkerClear();
   TKLaunchFlagClear(@"deliberate restart");
   [NSUserDefaults.standardUserDefaults synchronize];
@@ -4134,6 +4415,14 @@ NSString *TKFeaturesDiagnostics(void) {
                      : @"on, waiting for a playing video"];
   [out appendFormat:@"Last applied group: %@\n",
       TKLastAppliedGroup ?: @"none yet"];
+  [out appendFormat:@"Last apply: %@ (stage %ld)\n",
+      TKLastApplyTime > 0
+          ? [NSDateFormatter localizedStringFromDate:
+                [NSDate dateWithTimeIntervalSince1970:TKLastApplyTime]
+                dateStyle:NSDateFormatterNoStyle
+                timeStyle:NSDateFormatterMediumStyle]
+          : @"never",
+      (long)TKStage];
   [out appendFormat:@"Menu open (apply deferred): %@\n",
       TKMenuPresented ? @"yes" : @"no"];
   [out appendFormat:@"Auto-disabled after crash: %@\n",
@@ -4159,6 +4448,15 @@ NSString *TKFeaturesDiagnostics(void) {
            sortedArrayUsingSelector:@selector(compare:)])
     [out appendFormat:@"  %@: %ld\n", group,
         (long)TKGroupSkipped[group].integerValue];
+  [out appendString:@"Breadcrumbs (last 20, oldest first):\n"];
+  NSString *crumbs = [NSString stringWithContentsOfFile:TKBreadcrumbPath()
+      encoding:NSUTF8StringEncoding error:nil];
+  if (crumbs.length) {
+    for (NSString *line in [crumbs componentsSeparatedByString:@"\n"])
+      if (line.length) [out appendFormat:@"  %@\n", line];
+  } else {
+    [out appendString:@"  none recorded\n"];
+  }
   return out;
 }
 
@@ -4174,8 +4472,9 @@ NSString *TKFeaturesDiagnostics(void) {
   id model = [self tk_initWithDictionary:dict error:error];
   // Learn only (counts/dates/bookmarks); never drop or alter models
   // here — filtering stays in the feed-list hook.
-  if (model && !TKSafeMode)
-    TKGuarded(@"learnModel", ^{ TKLearnFromAweme(model); });
+  // Beta 15: learning happens once, in the feed-list hook. Learning
+  // here too doubled KVC work per model.
+  (void)model;
   return model;
 }
 - (void)tk_playerWillLoopPlaying:(id)player {
@@ -4193,6 +4492,7 @@ void TKFeaturesInstall(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     NSLog(@"[Tokify] installing features");
+    TKCrumb([NSString stringWithFormat:@"launch %@ install", TKVersion]);
     TKGuarded(@"applyCrashRecovery", ^{ TKRecoverFromApplyCrash(); });
     TKGuarded(@"detectUpdate", ^{ TKDetectUpdateLaunch(); });
     TKExactCounts = [NSMutableDictionary dictionary];
@@ -4247,6 +4547,7 @@ void TKFeaturesInstall(void) {
         unsigned int classCount = 0;
         Class *classes = objc_copyClassList(&classCount);
         NSInteger hooked = 0;
+        NSMutableArray *hookedClasses = [NSMutableArray array];
         for (unsigned int i = 0; i < classCount && hooked < 12; i++) {
           Class cls = classes[i];
           NSString *name = NSStringFromClass(cls);
@@ -4270,44 +4571,30 @@ void TKFeaturesInstall(void) {
             method_getArgumentType(m, 2, argType, sizeof(argType));
           const char *t = argType;
           while (*t && strchr("ronNRV", *t)) t++;
-          if (*t == '@' &&
+          // Never hook a subclass of a hooked class: super calls
+          // would recurse through the tk_ selector (beta 15 audit).
+          BOOL subclassOfHooked = NO;
+          for (Class c = class_getSuperclass(cls); c;
+               c = class_getSuperclass(c))
+            if ([hookedClasses containsObject:(id)c]) {
+              subclassOfHooked = YES; break;
+            }
+          if (!subclassOfHooked && *t == '@' &&
               TKSwizzle(cls, @selector(setAwemeList:),
-                        @selector(tk_setAwemeList:), NO))
+                        @selector(tk_setAwemeList:), NO)) {
             hooked++;
+            [hookedClasses addObject:(id)cls];
+          }
         }
         if (classes) free(classes);
         NSLog(@"[Tokify] feed hooks installed on %ld classes", (long)hooked);
         TKLogHook([NSString stringWithFormat:@"feed classes hooked: %ld",
                    (long)hooked]);
       }
-      // Player subclasses that override play/setRate: bypass the
-      // AVPlayer swizzle. Hook those overrides too (capped).
-      {
-        unsigned int classCount = 0;
-        Class *classes = objc_copyClassList(&classCount);
-        NSInteger hooked = 0;
-        for (unsigned int i = 0; i < classCount && hooked < 8; i++) {
-          Class cls = classes[i];
-          if (cls == AVPlayer.class) continue;
-          BOOL isPlayer = NO;
-          for (Class c = class_getSuperclass(cls); c;
-               c = class_getSuperclass(c))
-            if (c == AVPlayer.class) { isPlayer = YES; break; }
-          if (!isPlayer) continue;
-          Method play = class_getInstanceMethod(cls, @selector(play));
-          Method superPlay = class_getInstanceMethod(
-              class_getSuperclass(cls), @selector(play));
-          if (play && superPlay &&
-              method_getImplementation(play) !=
-                  method_getImplementation(superPlay) &&
-              TKSwizzle(cls, @selector(play), @selector(tk_play), NO))
-            hooked++;
-        }
-        if (classes) free(classes);
-        if (hooked)
-          TKLogHook([NSString stringWithFormat:
-              @"player subclass hooks: %ld", (long)hooked]);
-      }
+      // Beta 15: AVPlayer-subclass scan REMOVED. Hooking a subclass
+      // override whose super is also hooked recurses forever when the
+      // subclass calls [super play] (stack overflow). Base-class hook
+      // + periodic observer is enough.
     });
 
     TKGuarded(@"referenceHooks", ^{
@@ -4353,6 +4640,7 @@ void TKFeaturesInstall(void) {
         addObserverForName:@"tokify.settingsChanged"
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
+      TKCrumb(@"settings changed");
       // Speed memory: only a deliberate global-speed change while a
       // creator is on screen is remembered for that creator.
       NSString *globalSpeed = TKPick(@"playback.speed");
@@ -4406,6 +4694,7 @@ void TKFeaturesInstall(void) {
         addObserverForName:UIApplicationDidEnterBackgroundNotification
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
+      TKCrumb(@"backgrounded cleanly");
       TKMarkerClear();
       TKLaunchFlagClear(@"backgrounded cleanly");
     }];
