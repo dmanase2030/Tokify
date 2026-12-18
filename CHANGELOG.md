@@ -4,6 +4,33 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.16
+
+- **Launch crash + everything turning off, fixed** — Dieu: "Crashes
+  after putting something on re opening the app and then it crashes
+  and then everything turn off". Causes found: (1) settings writes
+  were never synchronized, so a toggle flipped right before a
+  crash/swipe could read back old; every toggle/picker/accent write
+  now persists immediately (batches sync at end, before apply), and
+  the most recently changed setting is remembered. (2) One crash
+  flipped up to six toggles off (broad apply groups) AND whole-app
+  safe mode paused everything else, and update pause could stack
+  too — successive group crashes turned off six more each time.
+  Now first offence quarantines only the crashing group for one
+  launch with toggles left ON; safe mode and update pause never
+  stack on a recovered group; a second launch crash in the same
+  group disables just the most recently changed toggle in it, and
+  the toast names exactly what was paused/turned off.
+- **Launch sequencing** — stages/groups run one at a time with real
+  pauses between (launch, menu-open, menu-close and watchdog paths),
+  each group marker-written before and cleared after, breadcrumbs
+  record group start/done/quarantined during launch. Apply never
+  walks under a login/onboarding sheet (retries after).
+- **Recovery retry** — About > Diagnostics shows quarantined group,
+  recovery message and last changed setting, with a one-tap
+  "Turn paused group back on" button that re-enables, lifts the
+  quarantine, clears offences and re-applies.
+
 ## 1.0.0-beta.15
 
 - **Crash overhaul, lean rebuild** — Dieu: "The app keep crashing

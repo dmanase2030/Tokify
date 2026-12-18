@@ -715,8 +715,16 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.15';
+var VERSION = '1.0.0-beta.16';
 var CHANGELOG = {
+  '1.0.0-beta.16': [
+    {icon:'shield', title:'Turning something on sticks',
+     description:'Every toggle now saves to disk the moment you flip it, and launch applies one group at a time with pauses between. Reopening TikTok no longer crashes into everything turning off.'},
+    {icon:'eyeOff', title:'One crash, one group paused',
+     description:'If a launch ever dies inside one feature group, only that group is paused for the next launch. Your toggles stay on, safe mode no longer stacks on top, and the toast names exactly what was paused.'},
+    {icon:'refresh', title:'Retry from Diagnostics',
+     description:'About > Diagnostics shows what was paused or turned off after a crash, with a one-tap button to turn it back on and retry.'}
+  ],
   '1.0.0-beta.15': [
     {icon:'shield', title:'Crash overhaul',
      description:'The heavy machinery was rebuilt lean: scrolling no longer queues thousands of checks, cells no longer trigger full applies, and settings reads are cached instead of scanning every row. Same features, far less work per frame.'},
@@ -1440,7 +1448,7 @@ function customAccentSheet(){
 
 /* ================= export / import / reset ================= */
 function settingsPayload(){
-  return { app:'Tokify', version:VERSION, beta:15, accent:state.accent, accentName:state.accentName,
+  return { app:'Tokify', version:VERSION, beta:16, accent:state.accent, accentName:state.accentName,
            saturation:state.saturation, toggles:state.toggles, values:state.values };
 }
 function applyPayload(p){
