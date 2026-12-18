@@ -695,8 +695,13 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.5';
+var VERSION = '1.0.0-beta.6';
 var CHANGELOG = {
+  '1.0.0-beta.6': [
+    { icon:'grid', title:'Tokify in TikTok settings', description:'A Tokify button inside TikTok\'s own Settings page opens the mod menu, next to the floating button.' },
+    { icon:'shield', title:'Crash-loop safe mode', description:'If a launch ever dies early, the next one pauses features and keeps the menu reachable instead of crashing again.' },
+    { icon:'sparkles', title:'Launch crash fixes', description:'Tab changes wait out login sheets and transitions, and hierarchy scans are capped and snapshot-safe.' }
+  ],
   '1.0.0-beta.5': [
     { icon:'palette', title:'Theme packs', description:'Larpz Pink, Midnight, Sunset and Mono — menu and feed in one tap, plus any custom hex accent.' },
     { icon:'filter', title:'Feed filters', description:'Hide too-short, too-long and already-watched videos, and block creators locally.' },
@@ -747,6 +752,7 @@ var SECTIONS = [
    ['autoHideButton','Auto-hide button','the floating button fades to the edge','eyeOff','p','Never',['Never','3 seconds','5 seconds','10 seconds']],
    ['bookmarkChip','Bookmark button','a small save chip on every video','note','t',false],
    ['bookmarks','Bookmarks','saved video links, kept in Tokify','note','a'],
+   ['settingsEntry','Tokify in TikTok settings','a Tokify button inside TikTok\'s Settings page','grid','t',true],
    ['videoInfo','Video info panel','three-finger tap shows the real numbers','search','t',false]
  ]},
  { id:'appearance', title:'Appearance', desc:'accent, tab bar, profile', icon:'palette', isNew:true,

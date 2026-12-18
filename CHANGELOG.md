@@ -4,6 +4,21 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.6
+
+- **Tokify in TikTok settings** — a Tokify pill inside TikTok's own
+  Settings page opens the mod menu, in addition to the floating
+  button. Toggle: Features > Tokify in TikTok settings (default on).
+- **Launch crash fixes (rounds 1-2)** — hierarchy work waits out the
+  splash, tab surgery skips login sheets/transitions and runs on the
+  next runloop with re-checks, hierarchy walks are capped and
+  snapshot-safe, and a crash-loop safe mode pauses features for one
+  launch (button + menu only, with a toast) if the previous launch
+  died inside the launch window.
+
+Beta 6 is the first build Dieu runs after the beta 5 launch crashes;
+static-checked only until his device test.
+
 ## 1.0.0-beta.5
 
 - **Theme packs** — Mint (the original look), Larpz Pink, Midnight,

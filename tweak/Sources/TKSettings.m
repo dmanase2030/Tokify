@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.5";
+NSString *const TKVersion = @"1.0.0-beta.6";
 
 @implementation TKSettings
 
@@ -16,6 +16,14 @@ NSString *const TKVersion = @"1.0.0-beta.5";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.6": @[
+      @{@"icon": @"gearshape", @"title": @"Tokify in TikTok settings",
+        @"description": @"A Tokify button inside TikTok's own Settings page opens the mod menu, next to the floating button."},
+      @{@"icon": @"shield", @"title": @"Crash-loop safe mode",
+        @"description": @"If a launch ever dies early, the next one pauses features and keeps the menu reachable instead of crashing again."},
+      @{@"icon": @"wrench.and.screwdriver", @"title": @"Launch crash fixes",
+        @"description": @"Tab changes wait out login sheets and transitions, and hierarchy scans are capped and snapshot-safe."},
+    ],
     @"1.0.0-beta.5": @[
       @{@"icon": @"paintpalette", @"title": @"Theme packs",
         @"description": @"Larpz Pink, Midnight, Sunset and Mono — menu and feed in one tap, plus any custom hex accent with recents."},
@@ -525,7 +533,7 @@ NSString *const TKVersion = @"1.0.0-beta.5";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @5,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @6,
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
            @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",
