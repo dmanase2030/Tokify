@@ -12,6 +12,10 @@
 static BOOL TKOn(NSString *key) { return [TKSettings.shared boolForKey:key]; }
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
 
+// Last seen global playback-speed picker value (speed memory watches for
+// deliberate changes). Declared here: first assigned in TKRememberDate.
+static NSString *TKLastGlobalSpeed;
+
 // Screenshot mode session (beta 4): hides rail/caption/tabs/top bar/tab
 // bar/progress/floating button until two-finger tap or the 30s safety
 // auto-restore. Distinct from clean mode; reuses the same hide machinery.
@@ -409,7 +413,6 @@ static __weak AVPlayer *TKObservedPlayer;
 
 static NSString *TKCurrentAuthor;
 static NSDictionary *TKCurrentInfo;
-static NSString *TKLastGlobalSpeed;
 
 static float TKDesiredRate(void) {
   if (TKHoldSpeedActive && TKOn(@"playback.holdSpeed")) return 2.0f;
@@ -578,7 +581,11 @@ static UIScrollView *TKFeedScrollView(void) {
   if (!window) return nil;
   __block UIScrollView *best = nil;
   __block CGFloat bestArea = 0;
-  __block void (^walk)(UIView *, int) = ^(UIView *view, int depth) {
+  // Weak self-reference breaks the block's retain cycle; the strong local
+  // `walk` keeps it alive for the whole synchronous traversal.
+  __block void (^walk)(UIView *, int);
+  __weak void (^weakWalk)(UIView *, int);
+  walk = ^(UIView *view, int depth) {
     if (depth > 14) return;
     if ([view isKindOfClass:UIScrollView.class] && !TKIsTokifyView(view)) {
       UIScrollView *scroll = (UIScrollView *)view;
@@ -589,8 +596,9 @@ static UIScrollView *TKFeedScrollView(void) {
         bestArea = area;
       }
     }
-    for (UIView *sub in view.subviews) walk(sub, depth + 1);
+    for (UIView *sub in view.subviews) weakWalk(sub, depth + 1);
   };
+  weakWalk = walk;
   walk(window, 0);
   return best;
 }
