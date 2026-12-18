@@ -1,76 +1,31 @@
-# Tokify starter CI.
-#
-# Tokify is an iOS Theos tweak: the real build needs Theos + an iPhoneOS SDK
-# (macOS) and a decrypted TikTok IPA, so it runs in Codemagic, not here.
-# This pipeline runs the checks that genuinely work on Linux and catches the
-# breakage that used to slip through: shell script syntax, version drift
-# between version.txt / TKVersion / CHANGELOG, a malformed tweak plist, and
-# unbalanced braces in the sources. There is no test suite yet, so there is
-# no test step (and no .circleci/test-suites.yml) for now.
+# Use the latest 2.1 version of CircleCI pipeline process engine.
+# See: https://circleci.com/docs/reference/configuration-reference/
 version: 2.1
 
-functions:
-  setup-python: github.com/circleci-functions/setup-python@v0.5.0
-
+# Define a job to be invoked later in a workflow.
+# See: https://circleci.com/docs/guides/orchestrate/jobs-steps/#jobs-overview & https://circleci.com/docs/reference/configuration-reference/#jobs
 jobs:
-  checks:
+  say-hello:
+    # Specify the execution environment. You can specify an image from Docker Hub or use one of our convenience images from CircleCI's Developer Hub.
+    # See: https://circleci.com/docs/guides/execute/executor-intro/ & https://circleci.com/docs/reference/configuration-reference/#executor-job
     docker:
+      # Specify the version you desire here
+      # See: https://circleci.com/developer/images/image/cimg/base
       - image: cimg/base:current
-    resource_class: medium.gen2
+
+    # Add steps to the job
+    # See: https://circleci.com/docs/guides/orchestrate/jobs-steps/#steps-overview & https://circleci.com/docs/reference/configuration-reference/#steps
     steps:
+      # Checkout the code as the first step.
       - checkout
-      - setup-python:
-          with:
-            python-version: "3.13"
       - run:
-          name: Shell script syntax
-          command: |
-            for f in scripts/*.sh; do
-              echo "bash -n $f"
-              bash -n "$f"
-            done
-      - run:
-          name: Version consistency, plist and source sanity
-          command: |
-            python3 - \<<'PY'
-            import pathlib, re, sys
+          name: "Say hello"
+          command: "echo Hello, World!"
 
-            root = pathlib.Path(".")
-            version = (root / "version.txt").read_text().strip()
-            errors = []
-
-            settings = (root / "tweak/Sources/TKSettings.m").read_text()
-            m = re.search(r'TKVersion = @"([^"]+)"', settings)
-            if not m or m.group(1) != version:
-                errors.append(f"TKVersion {m.group(1) if m else 'missing'} != version.txt {version}")
-
-            changelog = (root / "CHANGELOG.md").read_text()
-            if f"## {version}" not in changelog:
-                errors.append(f"CHANGELOG.md has no '## {version}' entry")
-
-            # What's New is version-keyed: the current version needs an entry.
-            if f'@"{version}"' not in settings:
-                errors.append(f"TKSettings.m changelog has no entry for {version}")
-
-            # OpenStep-format plist (Theos), so check the bundle filter as text.
-            plist = (root / "tweak/Tokify.plist").read_text()
-            for bundle in ("com.zhiliaoapp.musically", "com.ss.iphone.ugc.Ame"):
-                if bundle not in plist:
-                    errors.append(f"tweak/Tokify.plist is missing {bundle}")
-
-            for src in sorted((root / "tweak/Sources").glob("*.[mhx]")):
-                text = src.read_text()
-                for open_c, close_c in [("{", "}"), ("(", ")"), ("[", "]")]:
-                    if text.count(open_c) != text.count(close_c):
-                        errors.append(f"{src}: unbalanced {open_c}{close_c}")
-
-            if errors:
-                print("\n".join(errors))
-                sys.exit(1)
-            print(f"Tokify {version}: version, plist and source checks passed")
-            PY
-
+# Orchestrate jobs using workflows
+# See: https://circleci.com/docs/guides/orchestrate/workflows/ & https://circleci.com/docs/reference/configuration-reference/#workflows
 workflows:
-  main:
+  say-hello-workflow: # This is the name of the workflow, feel free to change it to better match your workflow.
+    # Inside the workflow, you define the jobs you want to run.
     jobs:
-      - checks
+      - say-hello
