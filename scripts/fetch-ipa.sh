@@ -121,12 +121,39 @@ main() {
   fi
   if [ "$(head_kind "$dest.part")" = html ]; then
     case "$url" in
-      *drive.google.com/uc*)
-        if fetch "$url&confirm=t" "$dest.part.confirm" && [ "$(head_kind "$dest.part.confirm")" = zip ]; then
-          mv "$dest.part.confirm" "$dest.part"
-        else
+      *drive.google.com/uc*|*drive.usercontent.google.com/*)
+        # Drive's big-file warning is an HTML form (action on
+        # drive.usercontent.google.com with id/export/confirm/uuid fields).
+        # Replay that form exactly; fall back to confirm=t variants.
+        local form_url
+        form_url="$(python3 - "$dest.part" <<'PYEOF'
+import html.parser, sys, urllib.parse
+class P(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__(); self.action=None; self.fields={}
+    def handle_starttag(self, tag, attrs):
+        a=dict(attrs)
+        if tag=="form" and a.get("action"): self.action=a["action"]
+        if tag=="input" and a.get("name"): self.fields[a["name"]]=a.get("value","")
+p=P()
+try: p.feed(open(sys.argv[1],errors="ignore").read())
+except Exception: pass
+if p.action and p.fields:
+    print(p.action + ("&" if "?" in p.action else "?") + urllib.parse.urlencode(p.fields))
+PYEOF
+)"
+        local tried=0 candidate
+        for candidate in "$form_url" "$url&confirm=t" \
+          "https://drive.usercontent.google.com/download?id=$(printf '%s' "$url" | sed -E 's#.*[?&]id=([^&#]+).*#\1#')&export=download&confirm=t"; do
+          [ -n "$candidate" ] || continue
+          tried=1
+          if fetch "$candidate" "$dest.part.confirm" && [ "$(head_kind "$dest.part.confirm")" = zip ]; then
+            mv "$dest.part.confirm" "$dest.part"
+            break
+          fi
           rm -f "$dest.part.confirm"
-        fi ;;
+        done
+        [ "$tried" = 1 ] || true ;;
     esac
   fi
   mv "$dest.part" "$dest"
