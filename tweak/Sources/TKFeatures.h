@@ -37,5 +37,7 @@ void TKFeaturesAnnounceUpdatePause(void);
 // reached, safe mode, hooks installed/skipped, feed/player seen, tab
 // controller and Shop tab state. Screenshot-able, no console needed.
 NSString *TKFeaturesDiagnostics(void);
+// Beta 14: save settings + clear crash markers before Restart exit.
+void TKFeaturesPrepareRestart(void);
 
 NS_ASSUME_NONNULL_END

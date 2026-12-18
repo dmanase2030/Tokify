@@ -91,12 +91,14 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *TKGroupKeys(void) {
     @"tabBar": @[@"feed.hideShop", @"appearance.capsuleTabs",
                  @"appearance.newTabBar", @"appearance.adaptive",
                  @"appearance.bgAccent", @"appearance.coloursAccent"],
-    @"hierarchyWalk": @[@"hide.hideRail", @"hide.hideCaption",
-                        @"hide.hideTabs", @"feed.hideLive",
-                        @"feed.hideSuggested", @"feed.translucentComments",
-                        @"accessibility.highContrast",
-                        @"appearance.coloursAccent", @"appearance.bgAccent",
-                        @"appearance.captionBackground"],
+    // Beta 14: split so one crash cannot turn off every hide toggle.
+    @"hideChrome": @[@"hide.hideRail", @"hide.hideCaption",
+                     @"hide.hideTabs", @"feed.hideLive",
+                     @"feed.hideSuggested"],
+    @"walkStyle": @[@"feed.translucentComments",
+                    @"accessibility.highContrast",
+                    @"appearance.coloursAccent", @"appearance.bgAccent",
+                    @"appearance.captionBackground"],
     @"progress": @[@"features.progressBar", @"features.bookmarkChip"],
     @"overlay": @[@"fun.showClock", @"fun.showBattery"],
     @"gestures": @[@"playback.holdSpeed", @"playback.seekGestures",
@@ -115,8 +117,27 @@ static void TKRecoverFromApplyCrash(void) {
   NSString *group = lines.firstObject ?: @"";
   NSTimeInterval at = lines.count > 1 ? lines[1].doubleValue : 0;
   if (!group.length || NSDate.date.timeIntervalSince1970 - at > 600) return;
-  if (!TKAutoDisabled) TKAutoDisabled = [NSMutableArray array];
+  // Beta 14: a leftover marker is only a crash if the previous launch
+  // never reached a clean resign/background (those clear the marker
+  // now) AND this group has not already been auto-disabled on this
+  // version. Dieu re-enabling a toggle is deliberate: never turn it
+  // off again on the same version, or settings fight the user.
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  NSString *capKey = [NSString stringWithFormat:
+      @"tokify.autoDisabled.%@.%@", TKVersion, group];
+  if ([defaults boolForKey:capKey]) {
+    NSLog(@"[Tokify] marker for %@ ignored (already auto-disabled "
+          @"on %@; re-enable stands)", group, TKVersion);
+    return;
+  }
+  [defaults setBool:YES forKey:capKey];
+  [defaults setObject:[NSString stringWithFormat:@"%@ at %@",
+      group, [NSDateFormatter localizedStringFromDate:
+          [NSDate dateWithTimeIntervalSince1970:at]
+          dateStyle:NSDateFormatterShortStyle
+          timeStyle:NSDateFormatterShortStyle]]
+               forKey:@"tokify.lastAutoDisable"];
+  if (!TKAutoDisabled) TKAutoDisabled = [NSMutableArray array];
   for (NSString *key in TKGroupKeys()[group] ?: @[]) {
     if ([TKSettings.shared boolForKey:key]) {
       // Direct defaults write: no settingsChanged during install.
@@ -141,6 +162,7 @@ static void TKApplyGroup(NSString *group, void (^work)(void)) {
     TKCountGroup(TKGroupSkipped, group);
     NSLog(@"[Tokify] apply group %@ failed: %@ %@", group, e.name, e.reason);
   }
+  TKMarkerClear();
 }
 
 // Crash-loop safe mode (beta 5 crash round 2): @try/@catch cannot catch
@@ -166,6 +188,7 @@ BOOL TKFeaturesSafeMode(void) { return TKSafeMode; }
 static NSInteger TKStage;
 static NSMutableArray<NSString *> *TKHookLog;
 static NSInteger TKDetectRail, TKDetectCaption, TKDetectTopTabs;
+static NSInteger TKHideTopTabsHidden, TKHideRailHidden, TKHideCaptionHidden;
 static NSInteger TKDetectTabBar, TKDetectCustomTabBar, TKDetectShopHidden;
 static NSInteger TKEntrySettingsInjected, TKEntryDrawerInjected;
 // Beta 13 appearance counters: proof in Diagnostics that Appearance
@@ -1640,12 +1663,16 @@ static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
   if (!view) return;
   NSNumber *orig = objc_getAssociatedObject(view, TKOrigAlphaKey);
   if (hidden) {
-    if (!orig) {
-      objc_setAssociatedObject(view, TKOrigAlphaKey, @(view.alpha),
-                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      view.alpha = 0;
-      view.userInteractionEnabled = NO;
-    }
+    // Beta 14 root cause of "hide tabs don't work": TikTok's layout
+    // resets alpha to 1 on scroll/reuse, but the stored original made
+    // us skip re-hiding forever. Store original once, re-assert
+    // alpha 0 on every apply while the toggle is on.
+    if (!orig)
+      objc_setAssociatedObject(view, TKOrigAlphaKey,
+          @(view.alpha > 0 ? view.alpha : 1),
+          OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.alpha = 0;
+    view.userInteractionEnabled = NO;
   } else if (orig) {
     view.alpha = orig.doubleValue;
     view.userInteractionEnabled = YES;
@@ -2762,6 +2789,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
   CGFloat railOpacity = [TKPick(@"appearance.buttonOpacity") floatValue] / 100.0;
   if (railOpacity <= 0) railOpacity = 1;
   __block NSInteger rail = 0, caption = 0, topTabs = 0;
+  TKHideTopTabsHidden = 0; TKHideRailHidden = 0; TKHideCaptionHidden = 0;
   __block NSInteger tabItems = 0, shopHidden = 0;
   __block NSInteger tabTinted = TKAppearTabTinted, railTinted = 0, topTinted = 0;
   __block NSInteger captionsStyled = 0, followTinted = 0;
@@ -2770,6 +2798,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
   __block UIView *topTabParent = nil;
   TKWalk(window, 0, ^(UIView *view) {
     if (TKIsTokifyView(view) || view.hidden) return;
+    if (view.window != window) return;
     CGRect frame = [view convertRect:view.bounds toView:window];
     if (frame.size.width < 8 || frame.size.height < 8) return;
     if (!CGRectIntersectsRect(frame, window.bounds)) return;
@@ -2808,6 +2837,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
                             @"favourite", @"save", @"collect"])) {
       rail++;
       TKSetHiddenByTokify(view, hideRail);
+      if (hideRail) TKHideRailHidden = rail;
       if (!hideRail) {
         // Icon + count label in accent; originals restored when off.
         TKTintSubtree(view, accent, coloursAccent, 0);
@@ -2829,11 +2859,28 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
       return;
     }
     // --- top tabs Following / For You (+ LIVE entry)
-    if (frame.origin.y < 150 && frame.origin.x > w * 0.12 &&
-        frame.origin.x < w * 0.92 && frame.size.width < w * 0.5 &&
-        TKLabelHas(label, @[@"following", @"for you", @"friends"])) {
+    if (frame.origin.y < 190 && frame.origin.x > w * 0.08 &&
+        frame.origin.x < w * 0.95 && frame.size.width < w * 0.55 &&
+        TKLabelHas(label, @[@"following", @"for you", @"friends",
+                            @"explore"])) {
       topTabs++;
-      TKSetHiddenByTokify(view, hideTabs);
+      // Hide the whole tab-control container, not just the label:
+      // the underline/container otherwise stays and TikTok re-shows
+      // the label inside it. Climb to a wide, short, top-anchored
+      // ancestor; fall back to the matched view itself.
+      UIView *tabControl = view;
+      for (UIView *v = view.superview; v && v != window;
+           v = v.superview) {
+        CGRect vf = [v convertRect:v.bounds toView:window];
+        if (vf.origin.y < 190 && vf.size.height >= 28 &&
+            vf.size.height <= 76 && vf.size.width >= 140 &&
+            vf.size.width < w * 0.98)
+          tabControl = v;
+        else if (vf.size.height > 110) break;
+      }
+      TKSetHiddenByTokify(tabControl, hideTabs);
+      if (tabControl != view) TKSetHiddenByTokify(view, hideTabs);
+      if (hideTabs) TKHideTopTabsHidden = topTabs;
       if (!hideTabs) {
         TKTintSubtree(view, accent, coloursAccent, 0);
         if (coloursAccent) topTinted++;
@@ -2887,6 +2934,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
                               @"profile"])) return;
       caption++;
       TKSetHiddenByTokify(view, hideCaption);
+      if (hideCaption) TKHideCaptionHidden = caption;
       if (!hideCaption) {
         // Caption size/bold/font/high-contrast + background, with
         // originals restored at Default/off (beta 13).
@@ -3070,7 +3118,7 @@ static void TKReapplyThrottled(void) {
     return;
   static NSTimeInterval last;
   NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-  if (now - last < 0.8) return;
+  if (now - last < 1.6) return;
   last = now;
   TKFeaturesScheduleApply();
 }
@@ -3082,17 +3130,22 @@ void TKFeaturesApply(void) {
   if (TKSafeMode || TKUpdatePaused) return; // menu entries only
   if (TKStage < 3) return; // walks are stage 3
   if (TKMenuPresented) { TKApplyPending = YES; return; }
+  // Beta 14: never stack applies. Scroll re-apply + menu-close apply
+  // + foreground apply could overlap walks over a mutating hierarchy.
+  static BOOL TKApplyInProgress;
+  if (TKApplyInProgress) { TKApplyPending = YES; return; }
+  TKApplyInProgress = YES;
   TKApplyCount++;
   TKAppearTabTinted = 0;
   TKAppearAvatars = 0;
   TKAppearProfileGrids = 0;
   UIWindow *window = TKAppWindow();
-  if (!window) return;
+  if (!window) { TKApplyInProgress = NO; return; }
   TKApplyGroup(@"tabBar", ^{ TKApplyTabBar(); });
   TKApplyGroup(@"gestures", ^{ TKInstallProfileTabPress(); });
   TKApplyGroup(@"feedScroll", ^{ TKWatchFeedScroll(); });
-  TKMarkerWrite(@"hierarchyWalk");
-  TKLastAppliedGroup = @"hierarchyWalk";
+  TKMarkerWrite(@"hideChrome");
+  TKLastAppliedGroup = @"hideChrome";
   @try {
 
   BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn || TKScreenshotOn;
@@ -3405,15 +3458,21 @@ void TKFeaturesApply(void) {
   // bar even when TikTok's class names do not match our fragments.
   TKGeometryApply(window, hideRail, hideCaption, hideTabs, hideLive);
   if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
-  TKCountGroup(TKGroupFired, @"hierarchyWalk");
+  TKCountGroup(TKGroupFired, @"hideChrome");
   } @catch (NSException *e) {
     if (!TKGroupSkipped) TKGroupSkipped = [NSMutableDictionary dictionary];
-    TKCountGroup(TKGroupSkipped, @"hierarchyWalk");
-    NSLog(@"[Tokify] hierarchyWalk failed: %@ %@", e.name, e.reason);
+    TKCountGroup(TKGroupSkipped, @"hideChrome");
+    NSLog(@"[Tokify] hideChrome failed: %@ %@", e.name, e.reason);
   }
+  TKMarkerClear();
   TKApplyGroup(@"progress", ^{ TKUpdateProgress(); });
   TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
   TKMarkerClear(); // whole apply survived: no crash to recover from
+  TKApplyInProgress = NO;
+  if (TKApplyPending) {
+    TKApplyPending = NO;
+    TKFeaturesScheduleApply();
+  }
 }
 
 // ----------------------------------------------------------------- gestures
@@ -4010,6 +4069,16 @@ static NSString *TKApplyBlockedReason(void) {
   if (!TKAppWindow()) return @"no app window yet";
   return @"not blocked";
 }
+// Beta 14 Restart now: persist everything and clear crash markers
+// so the deliberate exit is never read as a crash (no safe mode, no
+// auto-disable on the next launch). Caller then exit(0)s; iOS has no
+// public self-relaunch, so the user reopens TikTok to apply.
+void TKFeaturesPrepareRestart(void) {
+  TKMarkerClear();
+  TKLaunchFlagClear(@"deliberate restart");
+  [NSUserDefaults.standardUserDefaults synchronize];
+  NSLog(@"[Tokify] restart: settings saved, markers cleared, exiting");
+}
 NSString *TKFeaturesDiagnostics(void) {
   NSMutableString *out = [NSMutableString string];
   [out appendFormat:@"Tokify %@\n", TKSettings.versionLabel];
@@ -4022,6 +4091,13 @@ NSString *TKFeaturesDiagnostics(void) {
       (long)TKDetectRail, (long)TKDetectCaption, (long)TKDetectTopTabs,
       (long)TKDetectTabBar, (long)TKDetectCustomTabBar,
       (long)TKDetectShopHidden];
+  [out appendFormat:@"Hidden last apply: top tabs %ld (toggle %@), "
+      @"rail %ld, caption %ld, Shop %ld (toggle %@)\n",
+      (long)TKHideTopTabsHidden,
+      TKOn(@"hide.hideTabs") ? @"on" : @"off",
+      (long)TKHideRailHidden, (long)TKHideCaptionHidden,
+      (long)TKDetectShopHidden,
+      TKOn(@"feed.hideShop") ? @"on" : @"off"];
   [out appendFormat:@"Appearance in TikTok last apply: tab tinted %ld, "
       @"rail tinted %ld, top tabs tinted %ld, captions styled %ld, "
       @"avatars styled %ld, follow tinted %ld, profile grids %ld\n",
@@ -4064,6 +4140,9 @@ NSString *TKFeaturesDiagnostics(void) {
       TKAutoDisabled.count
           ? [TKAutoDisabled componentsJoinedByString:@", "]
           : @"none"];
+  [out appendFormat:@"Last auto-disable: %@\n",
+      [NSUserDefaults.standardUserDefaults
+          stringForKey:@"tokify.lastAutoDisable"] ?: @"never"];
   [out appendString:@"Groups fired:\n"];
   if (!TKGroupFired.count) [out appendString:@"  none yet\n"];
   for (NSString *group in [TKGroupFired.allKeys
@@ -4317,7 +4396,25 @@ void TKFeaturesInstall(void) {
       [TKSettings.shared statsSessionEnded];
       [TKOverlayTimer invalidate];
       TKOverlayTimer = nil;
+      // Beta 14: resigning/backgrounding/being killed from the
+      // background is NOT a crash. Clear the apply marker so the
+      // next launch never auto-disables settings for a normal kill.
+      TKMarkerClear();
       TKLaunchFlagClear(@"clean resign active");
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidEnterBackgroundNotification
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKMarkerClear();
+      TKLaunchFlagClear(@"backgrounded cleanly");
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationWillTerminateNotification
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKMarkerClear();
+      TKLaunchFlagClear(@"will terminate");
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
