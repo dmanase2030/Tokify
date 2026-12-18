@@ -4,6 +4,43 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.10
+
+- **Settings, redone** — every menu surface rebuilt at Dieu's request
+  ("make the setting better and good and re do all of them"), UI/UX
+  only: all 111 rows, keys, defaults and features kept, saved settings
+  survive. Flat cards, no glow/gradient anywhere.
+- **Home** — sticky header (logo, version, BETA pill) and sticky search
+  across all 111 settings (keyboard/caret survive typing, clear button,
+  empty state with clear action); hero with real status (safe mode /
+  update pause / stage), stats (features on, changed, sections,
+  version) and quick chips to Presets, Appearance, Diagnostics and
+  What's New; section cards show "x of y on" footers; sticky Done bar
+  closes the menu.
+- **Sections** — compact left-aligned header (badge, title, subtitle,
+  on-count), grouped rows with hairline separators, fixed-size
+  chevrons/seals, values that truncate instead of crowding at large
+  Dynamic Type (menu fonts now follow Dynamic Type, capped), sticky
+  Done bar back to sections, apply-on-close note.
+- **Row text audit** — all 111 descriptions and 17 section subtitles
+  rewritten plain and accurate in `TKData.m` and `docs/mockup.html`
+  together, including honest limits (Default tab from next launch,
+  exact counts/upload date/captions where TikTok exposes them, app
+  icon iOS limits). Stale "beta 5" About text fixed.
+- **Sheets** — picker (selected tint, Default label), theme/accent,
+  keyword/draft/comment/blocklist editors (placeholder is a hint,
+  never saved), bookmarks, diagnostics, watch stats, What's New,
+  export/import/share/reset all on the flat theme-aware language;
+  destructive actions confirm (reset, reset stats, clear bookmarks,
+  clear speed memory). Toast wraps and sits above the Done bar.
+- **Mockup** — `docs/mockup.html` redone to match (sticky chrome, hero,
+  cards, sheets, theme packs actually apply, beta 2-4 What's New
+  entries restored).
+- Beta 9 reliability is unchanged: staged launch, safe mode,
+  per-group crash isolation, debounced menu-close apply.
+
+Static-checked only until Dieu's device test.
+
 ## 1.0.0-beta.9
 
 - **Crash isolation** — Dieu reported the app crashing when putting

@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.9";
+NSString *const TKVersion = @"1.0.0-beta.10";
 
 @implementation TKSettings {
   NSInteger _batchDepth;
@@ -33,6 +33,16 @@ NSString *const TKVersion = @"1.0.0-beta.9";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.10": @[
+      @{@"icon": @"slider.horizontal.3", @"title": @"Settings, redone",
+        @"description": @"Every menu screen rebuilt: sticky search, a Done button that is always there, and plainer words on all 111 settings."},
+      @{@"icon": @"magnifyingglass", @"title": @"Search that stays put",
+        @"description": @"Search all 111 settings from the top bar. The keyboard and your place stay while you type."},
+      @{@"icon": @"paintpalette", @"title": @"Flat, in every theme",
+        @"description": @"No glow or gradients. Mint, Larpz Pink, Midnight, Sunset, Mono and custom accents all stay readable."},
+      @{@"icon": @"stethoscope", @"title": @"Status up front",
+        @"description": @"The home screen shows features on, what changed, your version and launch stage. Diagnostics is one tap away."},
+    ],
     @"1.0.0-beta.9": @[
       @{@"icon": @"shield", @"title": @"Crash isolation",
         @"description": @"If a tweak ever crashes the app, Tokify turns just that one off next launch and tells you. The rest keep working."},
@@ -572,7 +582,7 @@ NSString *const TKVersion = @"1.0.0-beta.9";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @9,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @10,
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
            @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",
