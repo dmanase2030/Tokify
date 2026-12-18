@@ -56,7 +56,7 @@ check_ipa() {
     echo "Not an IPA: the zip directory cannot be read, so the file is truncated or corrupted ($size bytes)." >&2
     return 1
   fi
-  if ! printf '%s\n' "$list" | grep -qE '^(Payload/)?[^/]+\.app/Info\.plist$'; then
+  if ! printf '%s\n' "$list" | grep -E '^(Payload/)?[^/]+\.app/Info\.plist$' >/dev/null; then
     echo "Not an IPA: it is a zip ($size bytes), but there is no Payload/<App>.app/Info.plist inside." >&2
     echo "First entries in the archive:" >&2
     printf '%s\n' "$list" | head -10 >&2
