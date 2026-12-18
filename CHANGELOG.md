@@ -4,6 +4,35 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.14
+
+- **Hide tabs stays hidden** — Dieu: "The hide tab don't work".
+  Root cause: `TKSetHiddenByTokify` stored the original alpha once
+  and then skipped re-hiding, so when TikTok's layout reset alpha
+  to 1 on scroll/reuse the tabs came back and never hid again. Now
+  alpha 0 is re-asserted on every apply while the toggle is on,
+  restore only on toggle-off. Geometry detection widened (top
+  190pt, Explore included) and hides the whole tab-control
+  container, not just the Following / For You label. Diagnostics
+  gains a "Hidden last apply" line with toggle state.
+- **Settings stop turning themselves off** — Dieu: "it keep on
+  crushing so everything just turning off". The apply-crash marker
+  is now cleared on resign-active, background and will-terminate,
+  so a normal kill is never read as a crash; each group clears its
+  own marker when it finishes; the broad hierarchyWalk group split
+  into hideChrome / walkStyle; a group can be auto-disabled at
+  most once per version, so re-enabling deliberately stands.
+  Diagnostics records the last auto-disable group + time. Crash
+  hunt: applies can no longer stack (reentrancy guard), scroll
+  re-apply throttled 0.8s -> 1.6s, geometry pass skips views not
+  in the app window.
+- **Restart now, smaller and real** — compact one-row pill instead
+  of the full-width banner. Tap -> confirm -> settings saved,
+  crash markers cleared (deliberate exit is not a crash, no safe
+  mode/auto-disable next launch) -> `exit(0)`. iOS has no public
+  self-relaunch; reopening TikTok applies. The old fake splash is
+  gone.
+
 ## 1.0.0-beta.13
 
 - **Appearance changes TikTok, not only the menu** — Dieu: "When I

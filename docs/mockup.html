@@ -271,18 +271,18 @@
     display: none; align-items: center; gap: 12px;
     background: color-mix(in srgb, var(--accent) 12%, #12160f);
     border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-    border-radius: 22px; padding: 13px 14px; margin-bottom: 12px;
+    border-radius: 999px; padding: 6px 6px 6px 8px; margin-bottom: 12px;
     position: sticky; top: 58px; z-index: 20;
     box-shadow: 0 16px 36px rgba(0,0,0,.5);
   }
   .restart.show { display: flex; animation: drop .3s cubic-bezier(.3,1.3,.5,1); }
   @keyframes drop { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
   .restart .txt { flex: 1; min-width: 0; }
-  .restart b { display: block; font-size: 14px; }
-  .restart span { font-size: 12px; color: var(--muted); }
+  .restart b { display: block; font-size: 13px; white-space: nowrap; }
+  .restart span { display: none; }
   .restart .acts { display: flex; gap: 7px; flex: none; }
   .btn-soft, .btn-solid {
-    min-height: 38px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; font-weight: 750;
+    min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 750;
   }
   .btn-soft { background: rgba(255,255,255,.08); color: var(--text); }
   .btn-solid { background: var(--accent); color: var(--accent-ink); }
@@ -715,8 +715,16 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.13';
+var VERSION = '1.0.0-beta.14';
 var CHANGELOG = {
+  '1.0.0-beta.14': [
+    {icon:'eyeOff', title:'Hide tabs stays hidden',
+     description:'Hide top tabs and Hide Shop now re-assert on every apply. TikTok was resetting them as you scroll and Tokify never hid them again. The whole tab control hides, not just its label.'},
+    {icon:'shield', title:'Settings stop turning off',
+     description:'Backgrounding or swiping TikTok away is no longer read as a crash, and a feature group can only be auto-disabled once per version. Turn something back on and it stays on.'},
+    {icon:'refresh', title:'Restart now, for real',
+     description:'The restart pill is smaller, and Restart now actually closes TikTok after saving. Reopen it and everything applies. No more fake splash.'}
+  ],
   '1.0.0-beta.13': [
     {icon:'palette', title:'Appearance changes TikTok',
      description:'Theme packs and accent now recolour TikTok itself: tab bar, Following / For You, the right rail, follow buttons, captions and the progress bar. Pick Larpz Pink, close the menu, TikTok is pink.'},
@@ -1243,16 +1251,16 @@ function openSection(id){
   currentSection = id;
   var extra = '';
   if (id === 'appearance') {
-    extra = '<div class="restart" id="restartBanner">' + badge('refresh', 40) +
-      '<div class="txt"><b>Restart Tokify to apply?</b><span>Some of this needs a fresh start.</span></div>' +
+    extra = '<div class="restart" id="restartBanner">' + badge('refresh', 26) +
+      '<div class="txt"><b>Restart to apply</b><span>Closes TikTok; reopen to apply.</span></div>' +
       '<div class="acts"><button type="button" class="btn-soft" data-restart="later">Later</button>' +
       '<button type="button" class="btn-solid" data-restart="now">Restart now</button></div></div>' +
       previewHTML() + appearancePanels();
   }
   if (['features','fun','hide','avatar','myname','font'].indexOf(id) > -1) extra = previewHTML();
   if (id === 'presets') {
-    extra = '<div class="restart" id="restartBanner">' + badge('refresh', 40) +
-      '<div class="txt"><b>Restart Tokify to apply?</b><span>Some of this needs a fresh start.</span></div>' +
+    extra = '<div class="restart" id="restartBanner">' + badge('refresh', 26) +
+      '<div class="txt"><b>Restart to apply</b><span>Closes TikTok; reopen to apply.</span></div>' +
       '<div class="acts"><button type="button" class="btn-soft" data-restart="later">Later</button>' +
       '<button type="button" class="btn-solid" data-restart="now">Restart now</button></div></div>';
   }
@@ -1424,7 +1432,7 @@ function customAccentSheet(){
 
 /* ================= export / import / reset ================= */
 function settingsPayload(){
-  return { app:'Tokify', version:VERSION, beta:13, accent:state.accent, accentName:state.accentName,
+  return { app:'Tokify', version:VERSION, beta:14, accent:state.accent, accentName:state.accentName,
            saturation:state.saturation, toggles:state.toggles, values:state.values };
 }
 function applyPayload(p){
@@ -1637,7 +1645,7 @@ screenEl.addEventListener('click', function(e){
   if ((el = e.target.closest('[data-restart]'))) {
     if (el.getAttribute('data-restart') === 'later') {
       $('restartBanner').classList.remove('show');
-      toast('Applies next time Tokify opens');
+      toast('Applies next time TikTok opens');
     } else {
       var splash = $('splash');
       splash.innerHTML = '<div><div class="logo-tile">' + logoSVG(46) + '</div>' +
@@ -1646,7 +1654,7 @@ screenEl.addEventListener('click', function(e){
       setTimeout(function(){
         splash.classList.remove('show');
         var b = $('restartBanner'); if (b) b.classList.remove('show');
-        toast(state.accentName + ' applied');
+        toast('TikTok closed — reopen to apply');
       }, 1250);
     }
     return;

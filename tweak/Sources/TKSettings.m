@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.13";
+NSString *const TKVersion = @"1.0.0-beta.14";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -38,6 +38,14 @@ NSString *const TKVersion = @"1.0.0-beta.13";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.14": @[
+      @{@"icon": @"eye.slash", @"title": @"Hide tabs stays hidden",
+        @"description": @"Hide top tabs and Hide Shop now re-assert on every apply. TikTok was resetting them as you scroll and Tokify never hid them again. The whole tab control hides, not just its label."},
+      @{@"icon": @"shield", @"title": @"Settings stop turning off",
+        @"description": @"Backgrounding or swiping TikTok away is no longer read as a crash, and a feature group can only be auto-disabled once per version. Turn something back on and it stays on."},
+      @{@"icon": @"arrow.clockwise", @"title": @"Restart now, for real",
+        @"description": @"The restart pill is smaller, and Restart now actually closes TikTok after saving. Reopen it and everything applies. No more fake splash."},
+    ],
     @"1.0.0-beta.13": @[
       @{@"icon": @"paintpalette", @"title": @"Appearance changes TikTok",
         @"description": @"Theme packs and accent now recolour TikTok itself: tab bar, Following / For You, the right rail, follow buttons, captions and the progress bar. Pick Larpz Pink, close the menu, TikTok is pink."},
