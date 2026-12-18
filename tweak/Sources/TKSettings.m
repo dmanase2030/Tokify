@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.6";
+NSString *const TKVersion = @"1.0.0-beta.7";
 
 @implementation TKSettings
 
@@ -16,6 +16,14 @@ NSString *const TKVersion = @"1.0.0-beta.6";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.7": @[
+      @{@"icon": @"gearshape", @"title": @"Tokify card in Settings",
+        @"description": @"A proper Tokify card at the top of TikTok Settings opens the mod menu. The floating button still works too."},
+      @{@"icon": @"shield", @"title": @"Staged, safer launch",
+        @"description": @"Features now start in stages after the feed settles. First launch after an update waits until you open the menu, so the app always opens."},
+      @{@"icon": @"wrench.and.screwdriver", @"title": @"Crash fix, redone",
+        @"description": @"Stricter tab checks, hook signature checks, and every launch stage logged so any crash names its stage."},
+    ],
     @"1.0.0-beta.6": @[
       @{@"icon": @"gearshape", @"title": @"Tokify in TikTok settings",
         @"description": @"A Tokify button inside TikTok's own Settings page opens the mod menu, next to the floating button."},
@@ -533,7 +541,7 @@ NSString *const TKVersion = @"1.0.0-beta.6";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @6,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @7,
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
            @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",

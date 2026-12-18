@@ -4,6 +4,21 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.7
+
+- **Tokify card in TikTok Settings (redone)** — a proper card at the top
+  of TikTok's Settings page (original header preserved below it), with
+  broader settings detection and the bottom pill as fallback only.
+  Toggle: Features > Tokify in TikTok settings (default on).
+- **Crash fix (redone)** — staged launch (button, tab bar, hierarchy,
+  gestures/overlay), first launch after an update pauses features until
+  the menu is opened or 30s stable, stricter hide-Shop/tab-restyle
+  shape checks, hook type-encoding checks with installed/skipped logs,
+  label/scroll reentrancy guards, overlay timer invalidated on resign.
+
+Static-checked only until Dieu's device test; if it still crashes, the
+stage timing and toasts identify the stage.
+
 ## 1.0.0-beta.6
 
 - **Tokify in TikTok settings** — a Tokify pill inside TikTok's own
