@@ -1,0 +1,8 @@
+Package: com.dieu.tokify
+Name: Tokify
+Architecture: iphoneos-arm64
+Description: Make TikTok yours. Accent colours, a cleaner feed, creator tools and a mod menu that falls apart on request.
+Maintainer: Dieu
+Author: Dieu
+Section: Tweaks
+Depends: firmware (>= 15.0)
