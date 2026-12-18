@@ -57,8 +57,10 @@ check_ipa() {
     return 1
   fi
   if ! printf '%s\n' "$list" | grep -qE '^Payload/[^/]+\.app/Info\.plist$'; then
-    echo "Not an IPA: it is a zip, but there is no Payload/<App>.app/Info.plist inside." >&2
-    echo "That is some other zip, not a decrypted TikTok IPA." >&2
+    echo "Not an IPA: it is a zip ($size bytes), but there is no Payload/<App>.app/Info.plist inside." >&2
+    echo "First entries in the archive:" >&2
+    printf '%s\n' "$list" | head -10 >&2
+    echo "If this is a big IPA, the download may have been cut short; trigger a fresh pipeline (not a rerun of an old one) and try again." >&2
     return 1
   fi
   if command -v unzip >/dev/null 2>&1; then
