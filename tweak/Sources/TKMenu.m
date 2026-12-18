@@ -994,6 +994,14 @@ static UIView *TKLogoTile(CGFloat size) {
   } else {
     NSString *value = nil;
     if ([key isEqualToString:@"about.version"]) value = TKSettings.versionLabel;
+    else if ([key isEqualToString:@"about.watchStats"])
+      value = [NSString stringWithFormat:@"%@ videos",
+          TKSettings.shared.watchStats[@"videos"]];
+    else if ([key isEqualToString:@"features.bookmarks"])
+      value = [NSString stringWithFormat:@"%lu saved",
+          (unsigned long)TKSettings.shared.bookmarks.count];
+    else if ([key isEqualToString:@"presets.myPreset"])
+      value = TKSettings.shared.hasCustomPreset ? @"Saved" : @"Not saved";
     NSMutableArray *parts = [NSMutableArray array];
     if (value) [parts addObject:TKLabel(value, 14, UIFontWeightSemibold, TKMuted())];
     UIImageView *chev = [[UIImageView alloc] initWithImage:TKSymbol(@"chevron.right", 14)];
@@ -1053,7 +1061,9 @@ static UIView *TKLogoTile(CGFloat size) {
   [self.stack addArrangedSubview:head];
 
   NSString *sid = section[@"id"];
-  if ([sid isEqualToString:@"appearance"]) {
+  if ([sid isEqualToString:@"presets"]) {
+    [self.stack addArrangedSubview:[self restartBanner]];
+  } else if ([sid isEqualToString:@"appearance"]) {
     [self.stack addArrangedSubview:[self restartBanner]];
     [self.stack addArrangedSubview:[TKPreviewView new]];
     [self.stack addArrangedSubview:[self accentPanel]];
@@ -1420,12 +1430,214 @@ static UIView *TKLogoTile(CGFloat size) {
                  "drafts, so notes live here, not on the drafts themselves."
         defaultsKey:@"tokify.draftNotesList"
         placeholder:@"Draft idea: ..."];
+  } else if ([key hasPrefix:@"presets."]) {
+    NSString *name = [key substringFromIndex:@"presets.".length];
+    if ([name isEqualToString:@"savePreset"]) {
+      [TKSettings.shared saveCustomPreset];
+      [self rebuild];
+      [self toast:@"My preset saved"];
+    } else if ([name isEqualToString:@"myPreset"] &&
+               !TKSettings.shared.hasCustomPreset) {
+      [self toast:@"No preset saved yet — tap Save my preset"];
+    } else {
+      BOOL appearanceChanged = [name isEqualToString:@"myPreset"]
+          ? [TKSettings.shared applyCustomPreset]
+          : [TKSettings.shared applyPreset:name];
+      NSDictionary *row = [self findRow:key section:nil];
+      [self rebuild];
+      if (appearanceChanged) [self showRestartBanner];
+      [self toast:[NSString stringWithFormat:@"%@ applied", row[@"title"]]];
+    }
+  } else if ([key isEqualToString:@"features.bookmarks"]) {
+    [self bookmarksSheet];
+  } else if ([key isEqualToString:@"feed.commentKeywords"]) {
+    [self textEditorSheet:@"Highlight comments"
+        subtitle:@"One word per line, or comma separated. Comments matching "
+                 "light up in your accent. Empty list highlights nothing."
+        defaultsKey:@"tokify.commentKeywords"
+        placeholder:@"tokify, tutorial"];
+  } else if ([key isEqualToString:@"feed.commentHideWords"]) {
+    [self textEditorSheet:@"Hide comments with"
+        subtitle:@"One word per line, or comma separated. Comments matching "
+                 "are blanked out. Empty list hides nothing."
+        defaultsKey:@"tokify.commentHideWords"
+        placeholder:@"spam, crypto"];
+  } else if ([key isEqualToString:@"hide.startScreenshot"]) {
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:@"tokify.startScreenshot" object:nil];
+    [self toast:@"Screenshot mode — two-finger tap to exit"];
+  } else if ([key isEqualToString:@"about.watchStats"]) {
+    [self watchStatsSheet];
+  } else if ([key isEqualToString:@"about.resetStats"]) {
+    TKSheetViewController *sheet = [TKSheetViewController new];
+    [sheet loadViewIfNeeded];
+    [sheet addTitle:@"Reset watch stats?"
+        subtitle:@"Videos, time, likes and longest session go back to zero. "
+                 "This cannot be undone."];
+    UIButton *reset = [sheet bigButton:@"Reset stats" style:2];
+    [reset addTarget:self action:@selector(resetStatsConfirmed)
+        forControlEvents:UIControlEventTouchUpInside];
+    UIButton *keep = [sheet bigButton:@"Keep my stats" style:1];
+    [keep addTarget:self action:@selector(dismissSheet)
+        forControlEvents:UIControlEventTouchUpInside];
+    [self presentViewController:sheet animated:YES completion:nil];
   } else if ([key isEqualToString:@"about.whatsNew"] || [key isEqualToString:@"about.replaySetup"]) {
     [TKMenuViewController presentWhatsNewFrom:self];
   } else if ([key isEqualToString:@"about.version"]) {
     [self toast:[NSString stringWithFormat:@"Tokify %@", TKSettings.versionLabel]];
   }
 }
+
+// ------------------------------------------------------- bookmarks / stats
+- (NSString *)durationText:(double)seconds {
+  if (seconds < 60) return [NSString stringWithFormat:@"%ds", (int)seconds];
+  if (seconds < 3600)
+    return [NSString stringWithFormat:@"%dm", (int)(seconds / 60)];
+  return [NSString stringWithFormat:@"%dh %dm", (int)(seconds / 3600),
+          (int)((seconds - (int)(seconds / 3600) * 3600) / 60)];
+}
+- (void)watchStatsSheet {
+  NSDictionary *stats = TKSettings.shared.watchStats;
+  TKSheetViewController *sheet = [TKSheetViewController new];
+  [sheet loadViewIfNeeded];
+  [sheet addTitle:@"Watch stats"
+      subtitle:@"Counted on this phone only. Nothing is uploaded, and "
+               "stats are not in export files or share codes."];
+  NSArray *rowsData = @[
+    @[@"Videos watched", [stats[@"videos"] stringValue]],
+    @[@"Time in app", [self durationText:[stats[@"totalSeconds"] doubleValue]]],
+    @[@"Likes given", [stats[@"likes"] stringValue]],
+    @[@"Longest session",
+      [self durationText:[stats[@"longestSeconds"] doubleValue]]],
+  ];
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSArray *pair in rowsData) {
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
+      TKLabel(pair[0], 15.5, UIFontWeightBold, TKText()),
+      TKLabel(pair[1], 15.5, UIFontWeightHeavy, TKAccent()),
+    ]];
+    row.distribution = UIStackViewDistributionEqualSpacing;
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
+    [rows addObject:row];
+  }
+  [sheet addGroup:rows];
+  UIButton *done = [sheet bigButton:@"Done" style:0];
+  [done addTarget:self action:@selector(dismissSheet)
+      forControlEvents:UIControlEventTouchUpInside];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)resetStatsConfirmed {
+  [TKSettings.shared resetStats];
+  [self dismissViewControllerAnimated:YES completion:^{
+    [self rebuild];
+    [self toast:@"Watch stats reset"];
+  }];
+}
+- (void)bookmarksSheet {
+  NSArray<NSDictionary *> *bookmarks = TKSettings.shared.bookmarks;
+  TKSheetViewController *sheet = [TKSheetViewController new];
+  [sheet loadViewIfNeeded];
+  [sheet addTitle:@"Bookmarks"
+      subtitle:bookmarks.count
+          ? @"Saved video links, newest first. Links only — Tokify never downloads."
+          : @"Nothing saved yet. Turn on Features > Bookmark button and tap "
+            "the chip on a video."];
+  NSMutableArray *rows = [NSMutableArray array];
+  [bookmarks enumerateObjectsUsingBlock:^(NSDictionary *bookmark,
+                                           NSUInteger index, BOOL *stop) {
+    NSString *author = bookmark[@"author"] ?: @"";
+    NSString *caption = bookmark[@"caption"] ?: @"";
+    NSString *note = bookmark[@"note"] ?: @"";
+    NSString *link = bookmark[@"link"] ?: @"";
+    NSMutableArray *texts = [NSMutableArray arrayWithObject:
+        TKLabel(author.length ? [@"@" stringByAppendingString:author]
+                              : @"Saved video",
+                15.5, UIFontWeightBold, TKText())];
+    if (caption.length)
+      [texts addObject:TKLabel(caption, 12.5, UIFontWeightRegular, TKMuted())];
+    if (note.length)
+      [texts addObject:TKLabel(note, 12.5, UIFontWeightRegular, TKAccent())];
+    if (!link.length)
+      [texts addObject:TKLabel(@"Link unavailable for this one",
+                               12.5, UIFontWeightRegular, TKFaint())];
+    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:texts];
+    text.axis = UILayoutConstraintAxisVertical;
+    text.spacing = 2;
+    NSMutableArray *buttons = [NSMutableArray array];
+    for (NSString *action in @[@"Open", @"Copy", @"Delete"]) {
+      if ([action isEqualToString:@"Open"] && !link.length) continue;
+      UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+      [button setTitle:action forState:UIControlStateNormal];
+      button.titleLabel.font = TKFont(12.5, UIFontWeightBold);
+      [button setTitleColor:[action isEqualToString:@"Delete"]
+                                ? [TKSettings colorFromHex:@"#ff8a7a"]
+                                : TKAccent()
+                   forState:UIControlStateNormal];
+      button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.07];
+      button.layer.cornerRadius = 999;
+      button.accessibilityIdentifier = [NSString stringWithFormat:@"%lu",
+          (unsigned long)index];
+      button.accessibilityValue = action;
+      [button.heightAnchor constraintEqualToConstant:32].active = YES;
+      [button addTarget:self action:@selector(bookmarkAction:)
+          forControlEvents:UIControlEventTouchUpInside];
+      [buttons addObject:button];
+    }
+    UIStackView *buttonRow =
+        [[UIStackView alloc] initWithArrangedSubviews:buttons];
+    buttonRow.spacing = 8;
+    UIStackView *row = [[UIStackView alloc]
+        initWithArrangedSubviews:@[text, buttonRow]];
+    row.axis = UILayoutConstraintAxisVertical;
+    row.spacing = 8;
+    row.alignment = UIStackViewAlignmentLeading;
+    [rows addObject:row];
+  }];
+  if (rows.count) [sheet addGroup:rows];
+  if (bookmarks.count) {
+    UIButton *clear = [sheet bigButton:@"Clear all bookmarks" style:2];
+    [clear addTarget:self action:@selector(clearBookmarksTapped)
+        forControlEvents:UIControlEventTouchUpInside];
+  }
+  UIButton *done = [sheet bigButton:@"Done" style:1];
+  [done addTarget:self action:@selector(dismissSheet)
+      forControlEvents:UIControlEventTouchUpInside];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)bookmarkAction:(UIButton *)sender {
+  NSUInteger index = (NSUInteger)[sender.accessibilityIdentifier integerValue];
+  NSArray<NSDictionary *> *bookmarks = TKSettings.shared.bookmarks;
+  if (index >= bookmarks.count) return;
+  NSDictionary *bookmark = bookmarks[index];
+  NSString *action = sender.accessibilityValue;
+  if ([action isEqualToString:@"Delete"]) {
+    [TKSettings.shared removeBookmarkAtIndex:index];
+    [self dismissViewControllerAnimated:YES completion:^{
+      [self rebuild];
+      [self bookmarksSheet];
+    }];
+  } else if ([action isEqualToString:@"Copy"]) {
+    NSString *link = bookmark[@"link"];
+    if ([link isKindOfClass:NSString.class] && link.length) {
+      UIPasteboard.generalPasteboard.string = link;
+      [self toast:@"Link copied"];
+    } else {
+      [self toast:@"No link saved for this one"];
+    }
+  } else if ([action isEqualToString:@"Open"]) {
+    NSURL *url = [NSURL URLWithString:bookmark[@"link"] ?: @""];
+    if (url) [UIApplication.sharedApplication openURL:url options:@{}
+                                    completionHandler:nil];
+  }
+}
+- (void)clearBookmarksTapped {
+  [TKSettings.shared clearBookmarks];
+  [self dismissViewControllerAnimated:YES completion:^{
+    [self rebuild];
+    [self toast:@"Bookmarks cleared"];
+  }];
+}
+
 - (void)shareCodeCopied {
   UIPasteboard.generalPasteboard.string = TKSettings.shared.shareCode;
   [self toast:@"Share code copied"];
