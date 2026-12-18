@@ -1,6 +1,7 @@
 #import "TKMenu.h"
 #import "TKData.h"
 #import "TKSettings.h"
+#import "TKFeatures.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <CoreImage/CoreImage.h>
@@ -42,6 +43,65 @@ static UIImage *TKSymbol(NSString *name, CGFloat size) {
       [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightSemibold];
   return [UIImage systemImageNamed:name withConfiguration:cfg]
       ?: [UIImage systemImageNamed:@"sparkles" withConfiguration:cfg];
+}
+
+// Fixed-size symbol image: stack views must never stretch accessories.
+// (Beta 7 Presets chevrons stretched across the row: Fill distribution
+// picked the low-hugging UIImageView to absorb the extra width.)
+static UIImageView *TKFixedSymbol(NSString *name, CGFloat pointSize,
+                                  CGFloat width, CGFloat height) {
+  UIImageView *iv = [[UIImageView alloc] initWithImage:TKSymbol(name, pointSize)];
+  iv.contentMode = UIViewContentModeScaleAspectFit;
+  [iv setContentHuggingPriority:UILayoutPriorityRequired
+                        forAxis:UILayoutConstraintAxisHorizontal];
+  [iv setContentHuggingPriority:UILayoutPriorityRequired
+                        forAxis:UILayoutConstraintAxisVertical];
+  [iv setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                      forAxis:UILayoutConstraintAxisHorizontal];
+  [iv setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                      forAxis:UILayoutConstraintAxisVertical];
+  [iv.widthAnchor constraintEqualToConstant:width].active = YES;
+  [iv.heightAnchor constraintEqualToConstant:height].active = YES;
+  return iv;
+}
+static UIImageView *TKChevron(void) {
+  UIImageView *chev = TKFixedSymbol(@"chevron.right", 13, 12, 16);
+  chev.tintColor = TKFaint();
+  return chev;
+}
+// Readable text on an accent/danger fill in every theme pack and for any
+// custom accent: dark ink on light fills, white on dark fills.
+static UIColor *TKOnFill(UIColor *fill) {
+  CGFloat r = 0, g = 0, b = 0, a = 0;
+  [fill getRed:&r green:&g blue:&b alpha:&a];
+  CGFloat luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.45 ? TKInk() : UIColor.whiteColor;
+}
+// Pill button whose fill and text always contrast (beta 7 Done pill
+// rendered dark text with no visible fill). Configuration-based so
+// TikTok appearance proxies cannot strip the background.
+static void TKStylePill(UIButton *button, UIColor *fill) {
+  UIButtonConfiguration *cfg =
+      [UIButtonConfiguration filledButtonConfiguration];
+  cfg.baseBackgroundColor = fill;
+  cfg.baseForegroundColor = TKOnFill(fill);
+  cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+  cfg.title = [button titleForState:UIControlStateNormal];
+  cfg.titleTextAttributesTransformer =
+      ^NSDictionary<NSAttributedStringKey, id> *(
+          NSDictionary<NSAttributedStringKey, id> *attrs) {
+    NSMutableDictionary *next = [attrs mutableCopy];
+    next[NSFontAttributeName] = button.titleLabel.font;
+    next[NSForegroundColorAttributeName] = TKOnFill(fill);
+    return next;
+  };
+  button.configuration = cfg;
+  button.backgroundColor = fill;
+  [button setTitleColor:TKOnFill(fill) forState:UIControlStateNormal];
+  button.tintColor = TKOnFill(fill);
+  button.layer.cornerRadius = 28;
+  button.layer.cornerCurve = kCACornerCurveContinuous;
+  button.clipsToBounds = YES;
 }
 
 static UILabel *TKLabel(NSString *text, CGFloat size, UIFontWeight weight, UIColor *color) {
@@ -89,8 +149,8 @@ static UIBezierPath *TKScallopPath(CGRect rect) {
     _shape.fillColor = TKAccent().CGColor;
     [self.layer addSublayer:_shape];
     _iconView = [[UIImageView alloc] initWithImage:TKSymbol(symbol, size * 0.46)];
-    _iconView.tintColor = TKInk();
-    _iconView.contentMode = UIViewContentModeCenter;
+    _iconView.tintColor = TKOnFill(TKAccent());
+    _iconView.contentMode = UIViewContentModeScaleAspectFit;
     [self addSubview:_iconView];
     [self.widthAnchor constraintEqualToConstant:size].active = YES;
     [self.heightAnchor constraintEqualToConstant:size].active = YES;
@@ -122,7 +182,7 @@ static UIBezierPath *TKScallopPath(CGRect rect) {
     [self.layer addSublayer:_shape];
     _tick = [CAShapeLayer layer];
     _tick.fillColor = UIColor.clearColor.CGColor;
-    _tick.strokeColor = TKInk().CGColor;
+    _tick.strokeColor = TKOnFill(TKAccent()).CGColor;
     _tick.lineWidth = 3.4;
     _tick.lineCap = kCALineCapRound;
     _tick.lineJoin = kCALineJoinRound;
@@ -164,8 +224,9 @@ static UIView *TKLogoTile(CGFloat size) {
   tile.backgroundColor = TKAccent();
   tile.layer.cornerRadius = size * 0.3;
   tile.layer.cornerCurve = kCACornerCurveContinuous;
-  UIImageView *note = [[UIImageView alloc] initWithImage:TKSymbol(@"music.note", size * 0.52)];
-  note.tintColor = TKInk();
+  UIImageView *note = TKFixedSymbol(@"music.note", size * 0.52,
+                                     size * 0.6, size * 0.6);
+  note.tintColor = TKOnFill(TKAccent());
   note.translatesAutoresizingMaskIntoConstraints = NO;
   [tile addSubview:note];
   [NSLayoutConstraint activateConstraints:@[
@@ -222,7 +283,7 @@ static UIView *TKLogoTile(CGFloat size) {
 }
 - (UIView *)railItem:(NSString *)symbol count:(NSString *)count {
   UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-    [[UIImageView alloc] initWithImage:TKSymbol(symbol, 30)], [self railLabel:count]]];
+    TKFixedSymbol(symbol, 28, 34, 34), [self railLabel:count]]];
   stack.axis = UILayoutConstraintAxisVertical;
   stack.alignment = UIStackViewAlignmentCenter;
   stack.spacing = 3;
@@ -245,7 +306,7 @@ static UIView *TKLogoTile(CGFloat size) {
     tabs.layer.cornerRadius = 999;
     tabs.layer.borderWidth = 1;
     tabs.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.14].CGColor;
-    forYou.textColor = TKInk();
+    forYou.textColor = TKOnFill(TKAccent());
     forYou.backgroundColor = TKAccent();
     forYou.layer.cornerRadius = 999;
     forYou.clipsToBounds = YES;
@@ -273,7 +334,7 @@ static UIView *TKLogoTile(CGFloat size) {
                              : [shape isEqualToString:@"Hexagon"] ? 8 : 10;
   [avatar.widthAnchor constraintEqualToConstant:46].active = YES;
   [avatar.heightAnchor constraintEqualToConstant:46].active = YES;
-  UIImageView *person = [[UIImageView alloc] initWithImage:TKSymbol(@"person.fill", 26)];
+  UIImageView *person = TKFixedSymbol(@"person.fill", 24, 30, 30);
   person.tintColor = TKAccent();
   person.translatesAutoresizingMaskIntoConstraints = NO;
   [avatar addSubview:person];
@@ -296,7 +357,7 @@ static UIView *TKLogoTile(CGFloat size) {
   _userLabel = TKLabel(@"@dieu", 16, UIFontWeightHeavy, [self nameColor]);
   NSMutableArray *captionViews = [NSMutableArray arrayWithObject:_userLabel];
   if ([s boolForKey:@"myname.nameBadge"]) {
-    UILabel *badge = TKLabel(@" TOKIFY ", 9.5, UIFontWeightHeavy, TKInk());
+    UILabel *badge = TKLabel(@" TOKIFY ", 9.5, UIFontWeightHeavy, TKOnFill(TKAccent()));
     badge.backgroundColor = TKAccent();
     badge.layer.cornerRadius = 999;
     badge.clipsToBounds = YES;
@@ -346,14 +407,14 @@ static UIView *TKLogoTile(CGFloat size) {
                      @[@"tray", @"Inbox"], @[@"person", @"Profile"]];
   NSMutableArray *views = [NSMutableArray array];
   for (NSArray *item in items) {
-    UIImageView *iv = [[UIImageView alloc] initWithImage:TKSymbol(item[0], 22)];
+    UIImageView *iv = TKFixedSymbol(item[0], 21, 26, 26);
     BOOL isHome = [item[1] isEqualToString:@"Home"];
     BOOL isPlus = [item[1] isEqualToString:@"+"];
     iv.tintColor = isPlus ? TKInk() : isHome ? TKAccent() : [UIColor colorWithWhite:1 alpha:0.75];
     if (isPlus) {
       iv.backgroundColor = UIColor.whiteColor;
       iv.layer.cornerRadius = 10;
-      iv.contentMode = UIViewContentModeCenter;
+      iv.contentMode = UIViewContentModeScaleAspectFit;
       [iv.widthAnchor constraintEqualToConstant:46].active = YES;
       [iv.heightAnchor constraintEqualToConstant:32].active = YES;
     }
@@ -430,7 +491,10 @@ static UIView *TKLogoTile(CGFloat size) {
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
   if (self.liked && ![TKSettings.shared boolForKey:@"animations.reduceMotion"]) {
     for (NSInteger i = 0; i < 9; i++) {
-      UIImageView *heart = [[UIImageView alloc] initWithImage:TKSymbol(@"heart.fill", 16 + arc4random_uniform(10))];
+      CGFloat heartSize = 16 + arc4random_uniform(10);
+      UIImageView *heart = [[UIImageView alloc] initWithImage:TKSymbol(@"heart.fill", heartSize)];
+      heart.frame = CGRectMake(0, 0, heartSize + 4, heartSize + 4);
+      heart.contentMode = UIViewContentModeScaleAspectFit;
       heart.tintColor = TKAccent();
       heart.center = [_likeButton convertPoint:CGPointMake(CGRectGetMidX(_likeButton.bounds), 8) toView:self];
       [self addSubview:heart];
@@ -542,11 +606,16 @@ static UIView *TKLogoTile(CGFloat size) {
   UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
   [button setTitle:title forState:UIControlStateNormal];
   button.titleLabel.font = TKFont(16.5, UIFontWeightHeavy);
-  button.layer.cornerRadius = 999;
-  button.backgroundColor = style == 0 ? TKAccent()
-                         : style == 2 ? [TKSettings colorFromHex:@"#ff6a55"]
-                                      : [UIColor colorWithWhite:1 alpha:0.08];
-  [button setTitleColor:style == 1 ? TKText() : TKInk() forState:UIControlStateNormal];
+  if (style == 1) {
+    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    [button setTitleColor:TKText() forState:UIControlStateNormal];
+    button.layer.cornerRadius = 27;
+    button.layer.cornerCurve = kCACornerCurveContinuous;
+    button.clipsToBounds = YES;
+  } else {
+    TKStylePill(button, style == 2 ? [TKSettings colorFromHex:@"#ff6a55"]
+                                   : TKAccent());
+  }
   [button.heightAnchor constraintEqualToConstant:54].active = YES;
   [self.stack addArrangedSubview:button];
   return button;
@@ -812,7 +881,8 @@ static UIView *TKLogoTile(CGFloat size) {
     chip.titleLabel.font = TKFont(13, UIFontWeightBold);
     chip.layer.cornerRadius = 999;
     chip.backgroundColor = on ? TKAccent() : [UIColor colorWithWhite:1 alpha:0.07];
-    [chip setTitleColor:on ? TKInk() : TKMuted() forState:UIControlStateNormal];
+    [chip setTitleColor:on ? TKOnFill(TKAccent()) : TKMuted()
+               forState:UIControlStateNormal];
     chip.accessibilityIdentifier = q[0];
     [chip.heightAnchor constraintEqualToConstant:36].active = YES;
     [chip addTarget:self action:@selector(quickTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -882,7 +952,7 @@ static UIView *TKLogoTile(CGFloat size) {
   else if (hasToggles) pillText = [NSString stringWithFormat:@"%ld on", (long)on];
   if (pillText) {
     UILabel *pill = TKLabel([NSString stringWithFormat:@" %@ ", pillText], 10.5, UIFontWeightHeavy,
-                            isNew ? TKInk() : on ? TKAccent() : TKFaint());
+                            isNew ? TKOnFill(TKAccent()) : on ? TKAccent() : TKFaint());
     pill.backgroundColor = isNew ? TKAccent() : [UIColor colorWithWhite:1 alpha:0.07];
     pill.layer.cornerRadius = 999;
     pill.clipsToBounds = YES;
@@ -974,6 +1044,10 @@ static UIView *TKLogoTile(CGFloat size) {
   UILabel *title = TKLabel(row[@"title"], 15.5, UIFontWeightBold,
                            [row[@"key"] isEqualToString:@"reset"]
                                ? [TKSettings colorFromHex:@"#ff8a7a"] : TKText());
+  title.numberOfLines = 1;
+  title.lineBreakMode = NSLineBreakByTruncatingTail;
+  [title setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                         forAxis:UILayoutConstraintAxisHorizontal];
   NSMutableArray *titleViews = [NSMutableArray arrayWithObject:title];
   if (showWhere) {
     UILabel *where = TKLabel([NSString stringWithFormat:@" %@ ", [section[@"title"] uppercaseString]],
@@ -986,10 +1060,20 @@ static UIView *TKLogoTile(CGFloat size) {
   UIStackView *titleRow = [[UIStackView alloc] initWithArrangedSubviews:titleViews];
   titleRow.spacing = 7;
   titleRow.alignment = UIStackViewAlignmentCenter;
+  UILabel *desc = TKLabel(row[@"desc"], 12.5, UIFontWeightRegular, TKMuted());
+  desc.numberOfLines = 2;
+  desc.lineBreakMode = NSLineBreakByTruncatingTail;
+  [desc setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                        forAxis:UILayoutConstraintAxisHorizontal];
   UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[
-    titleRow, TKLabel(row[@"desc"], 12.5, UIFontWeightRegular, TKMuted())]];
+    titleRow, desc]];
   text.axis = UILayoutConstraintAxisVertical;
   text.spacing = 2;
+  // Text absorbs extra width; accessories never do.
+  [text setContentHuggingPriority:UILayoutPriorityDefaultLow
+                          forAxis:UILayoutConstraintAxisHorizontal];
+  [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                        forAxis:UILayoutConstraintAxisHorizontal];
 
   UIView *right;
   if ([row[@"type"] isEqualToString:@"t"]) {
@@ -997,11 +1081,16 @@ static UIView *TKLogoTile(CGFloat size) {
     seal.on = [TKSettings.shared boolForKey:key];
     right = seal;
   } else if ([row[@"type"] isEqualToString:@"p"]) {
+    UILabel *valueLabel = TKLabel([TKSettings.shared stringForKey:key], 14,
+                                  UIFontWeightSemibold, TKMuted());
+    valueLabel.numberOfLines = 1;
+    valueLabel.textAlignment = NSTextAlignmentRight;
+    [valueLabel setContentHuggingPriority:UILayoutPriorityRequired
+                                  forAxis:UILayoutConstraintAxisHorizontal];
+    [valueLabel setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                                forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *val = [[UIStackView alloc] initWithArrangedSubviews:@[
-      TKLabel([TKSettings.shared stringForKey:key], 14, UIFontWeightSemibold, TKMuted()),
-      [[UIImageView alloc] initWithImage:TKSymbol(@"chevron.right", 14)],
-    ]];
-    ((UIImageView *)val.arrangedSubviews[1]).tintColor = TKFaint();
+      valueLabel, TKChevron()]];
     val.spacing = 3;
     val.alignment = UIStackViewAlignmentCenter;
     right = val;
@@ -1011,23 +1100,42 @@ static UIView *TKLogoTile(CGFloat size) {
     else if ([key isEqualToString:@"about.watchStats"])
       value = [NSString stringWithFormat:@"%@ videos",
           TKSettings.shared.watchStats[@"videos"]];
+    else if ([key isEqualToString:@"about.diagnostics"])
+      value = [NSString stringWithFormat:@"stage %ld/4",
+          (long)TKFeaturesStage()];
     else if ([key isEqualToString:@"features.bookmarks"])
       value = [NSString stringWithFormat:@"%lu saved",
           (unsigned long)TKSettings.shared.bookmarks.count];
     else if ([key isEqualToString:@"presets.myPreset"])
       value = TKSettings.shared.hasCustomPreset ? @"Saved" : @"Not saved";
     NSMutableArray *parts = [NSMutableArray array];
-    if (value) [parts addObject:TKLabel(value, 14, UIFontWeightSemibold, TKMuted())];
-    UIImageView *chev = [[UIImageView alloc] initWithImage:TKSymbol(@"chevron.right", 14)];
-    chev.tintColor = TKFaint();
-    [parts addObject:chev];
+    if (value) {
+      UILabel *valueLabel = TKLabel(value, 14, UIFontWeightSemibold, TKMuted());
+      valueLabel.numberOfLines = 1;
+      valueLabel.textAlignment = NSTextAlignmentRight;
+      [valueLabel setContentHuggingPriority:UILayoutPriorityRequired
+                                    forAxis:UILayoutConstraintAxisHorizontal];
+      [valueLabel setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                                  forAxis:UILayoutConstraintAxisHorizontal];
+      [parts addObject:valueLabel];
+    }
+    [parts addObject:TKChevron()];
     UIStackView *val = [[UIStackView alloc] initWithArrangedSubviews:parts];
     val.spacing = 3;
     val.alignment = UIStackViewAlignmentCenter;
     right = val;
   }
+  [right setContentHuggingPriority:UILayoutPriorityRequired
+                           forAxis:UILayoutConstraintAxisHorizontal];
+  [right setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                         forAxis:UILayoutConstraintAxisHorizontal];
+  TKBadgeView *badge = [[TKBadgeView alloc] initWithSymbol:row[@"icon"] size:46];
+  [badge setContentHuggingPriority:UILayoutPriorityRequired
+                           forAxis:UILayoutConstraintAxisHorizontal];
+  [badge setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                         forAxis:UILayoutConstraintAxisHorizontal];
   UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[
-    [[TKBadgeView alloc] initWithSymbol:row[@"icon"] size:46], text, right]];
+    badge, text, right]];
   inner.spacing = 13;
   inner.alignment = UIStackViewAlignmentCenter;
   inner.userInteractionEnabled = NO;
@@ -1101,9 +1209,7 @@ static UIView *TKLogoTile(CGFloat size) {
   UIButton *done = [UIButton buttonWithType:UIButtonTypeCustom];
   [done setTitle:@"Done" forState:UIControlStateNormal];
   done.titleLabel.font = TKFont(17, UIFontWeightHeavy);
-  [done setTitleColor:TKInk() forState:UIControlStateNormal];
-  done.backgroundColor = TKAccent();
-  done.layer.cornerRadius = 999;
+  TKStylePill(done, TKAccent());
   [done.heightAnchor constraintEqualToConstant:56].active = YES;
   [done addTarget:self action:@selector(backTapped) forControlEvents:UIControlEventTouchUpInside];
   [self.stack addArrangedSubview:done];
@@ -1136,9 +1242,7 @@ static UIView *TKLogoTile(CGFloat size) {
   UIButton *now = [UIButton buttonWithType:UIButtonTypeCustom];
   [now setTitle:@"Restart now" forState:UIControlStateNormal];
   now.titleLabel.font = TKFont(13.5, UIFontWeightBold);
-  [now setTitleColor:TKInk() forState:UIControlStateNormal];
-  now.backgroundColor = TKAccent();
-  now.layer.cornerRadius = 999;
+  TKStylePill(now, TKAccent());
   [now.widthAnchor constraintEqualToConstant:104].active = YES;
   [now.heightAnchor constraintEqualToConstant:38].active = YES;
   [now addTarget:self action:@selector(restartNow) forControlEvents:UIControlEventTouchUpInside];
@@ -1226,7 +1330,7 @@ static UIView *TKLogoTile(CGFloat size) {
     dot.accessibilityLabel = [accent[0] stringByAppendingString:@" accent"];
     if ([TKSettings.shared.accentHex isEqualToString:accent[1]]) {
       [dot setImage:TKSymbol(@"checkmark", 16) forState:UIControlStateNormal];
-      dot.tintColor = TKInk();
+      dot.tintColor = TKOnFill(dot.backgroundColor);
       dot.layer.borderWidth = 2;
       dot.layer.borderColor = UIColor.whiteColor.CGColor;
     }
@@ -1348,6 +1452,12 @@ static UIView *TKLogoTile(CGFloat size) {
     text.spacing = 1;
     TKSealView *seal = [TKSealView new];
     seal.on = [[TKSettings.shared stringForKey:key] isEqualToString:option];
+    [seal setContentHuggingPriority:UILayoutPriorityRequired
+                            forAxis:UILayoutConstraintAxisHorizontal];
+    [seal setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                          forAxis:UILayoutConstraintAxisHorizontal];
+    [text setContentHuggingPriority:UILayoutPriorityDefaultLow
+                            forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[text, seal]];
     inner.spacing = 12;
     inner.alignment = UIStackViewAlignmentCenter;
@@ -1483,6 +1593,8 @@ static UIView *TKLogoTile(CGFloat size) {
     [[NSNotificationCenter defaultCenter]
         postNotificationName:@"tokify.startScreenshot" object:nil];
     [self toast:@"Screenshot mode — two-finger tap to exit"];
+  } else if ([key isEqualToString:@"about.diagnostics"]) {
+    [self diagnosticsSheet];
   } else if ([key isEqualToString:@"about.watchStats"]) {
     [self watchStatsSheet];
   } else if ([key isEqualToString:@"about.resetStats"]) {
@@ -1523,6 +1635,39 @@ static UIView *TKLogoTile(CGFloat size) {
     return [NSString stringWithFormat:@"%dm", (int)(seconds / 60)];
   return [NSString stringWithFormat:@"%dh %dm", (int)(seconds / 3600),
           (int)((seconds - (int)(seconds / 3600) * 3600) / 60)];
+}
+- (void)diagnosticsSheet {
+  NSString *text = TKFeaturesDiagnostics();
+  TKSheetViewController *sheet = [TKSheetViewController new];
+  [sheet loadViewIfNeeded];
+  [sheet addTitle:@"Diagnostics"
+      subtitle:@"What is actually firing right now. Screenshot this "
+               "or copy it if something is not working."];
+  UILabel *body = TKLabel(text, 14, UIFontWeightSemibold, TKText());
+  body.font = [UIFont monospacedSystemFontOfSize:13.5
+                                          weight:UIFontWeightRegular];
+  UIView *box = [self cardView:TKCard2() radius:18];
+  body.translatesAutoresizingMaskIntoConstraints = NO;
+  [box addSubview:body];
+  [NSLayoutConstraint activateConstraints:@[
+    [body.topAnchor constraintEqualToAnchor:box.topAnchor constant:16],
+    [body.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-16],
+    [body.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:16],
+    [body.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-16],
+  ]];
+  [sheet.stack addArrangedSubview:box];
+  UIButton *copy = [sheet bigButton:@"Copy diagnostics" style:0];
+  copy.accessibilityValue = text;
+  [copy addTarget:self action:@selector(copyDiagnostics:)
+      forControlEvents:UIControlEventTouchUpInside];
+  UIButton *done = [sheet bigButton:@"Done" style:1];
+  [done addTarget:self action:@selector(dismissSheet)
+      forControlEvents:UIControlEventTouchUpInside];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)copyDiagnostics:(UIButton *)sender {
+  UIPasteboard.generalPasteboard.string = sender.accessibilityValue;
+  [self toast:@"Diagnostics copied"];
 }
 - (void)watchStatsSheet {
   NSDictionary *stats = TKSettings.shared.watchStats;
@@ -2033,10 +2178,7 @@ static UIView *TKLogoTile(CGFloat size) {
     [self.gravityReset setImage:TKSymbol(@"arrow.down.to.line", 17) forState:UIControlStateNormal];
     [self.gravityReset setTitle:@" Reset gravity" forState:UIControlStateNormal];
     self.gravityReset.titleLabel.font = TKFont(15, UIFontWeightHeavy);
-    [self.gravityReset setTitleColor:TKInk() forState:UIControlStateNormal];
-    self.gravityReset.tintColor = TKInk();
-    self.gravityReset.backgroundColor = TKAccent();
-    self.gravityReset.layer.cornerRadius = 999;
+    TKStylePill(self.gravityReset, TKAccent());
     self.gravityReset.translatesAutoresizingMaskIntoConstraints = NO;
     [self.gravityReset addTarget:self action:@selector(gravityResetTapped)
                 forControlEvents:UIControlEventTouchUpInside];

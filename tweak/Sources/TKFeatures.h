@@ -26,5 +26,9 @@ NSInteger TKFeaturesStage(void);
 BOOL TKFeaturesUpdatePaused(void);
 void TKFeaturesMenuOpened(void);
 void TKFeaturesAnnounceUpdatePause(void);
+// Human-readable firing state for About > Diagnostics (beta 8): stage
+// reached, safe mode, hooks installed/skipped, feed/player seen, tab
+// controller and Shop tab state. Screenshot-able, no console needed.
+NSString *TKFeaturesDiagnostics(void);
 
 NS_ASSUME_NONNULL_END
