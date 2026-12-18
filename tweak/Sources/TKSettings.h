@@ -22,6 +22,8 @@ extern NSString *const TKVersion;
 // settingsChanged notification, so apply runs once, not per key.
 - (void)beginBatch;
 - (void)endBatch;
+// Drop cached values after direct-defaults recovery writes (beta 16).
+- (void)invalidateAllCaches;
 
 @property (nonatomic, copy) NSString *accentHex;
 @property (nonatomic, copy) NSString *accentName;

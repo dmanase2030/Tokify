@@ -2,7 +2,7 @@
 #import "TKData.h"
 #import <math.h>
 
-NSString *const TKVersion = @"1.0.0-beta.15";
+NSString *const TKVersion = @"1.0.0-beta.16";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -27,8 +27,17 @@ NSString *const TKVersion = @"1.0.0-beta.15";
       postNotificationName:@"tokify.settingsChanged" object:nil];
 }
 - (void)beginBatch { _batchDepth++; }
+- (void)persistDefaults {
+  // Beta 16: a toggle must survive a crash/swipe immediately after it
+  // is flipped. NSUserDefaults writes are only buffered until
+  // synchronize; without it, "put something on, reopen, crash" could
+  // lose the write and read back the old value. Inside a batch the
+  // sync is deferred to endBatch (still before apply runs).
+  if (_batchDepth == 0) [self.defaults synchronize];
+}
 - (void)endBatch {
   if (_batchDepth > 0) _batchDepth--;
+  if (_batchDepth == 0) [self.defaults synchronize];
   if (_batchDepth == 0 && _batchDirty) {
     _batchDirty = NO;
     [[NSNotificationCenter defaultCenter]
@@ -47,6 +56,14 @@ NSString *const TKVersion = @"1.0.0-beta.15";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.16": @[
+      @{@"icon": @"shield", @"title": @"Turning something on sticks",
+        @"description": @"Every toggle now saves to disk the moment you flip it, and launch applies one group at a time with pauses between. Reopening TikTok no longer crashes into everything turning off."},
+      @{@"icon": @"eye.slash", @"title": @"One crash, one group paused",
+        @"description": @"If a launch ever dies inside one feature group, only that group is paused for the next launch. Your toggles stay on, safe mode no longer stacks on top, and the toast names exactly what was paused."},
+      @{@"icon": @"arrow.uturn.backward", @"title": @"Retry from Diagnostics",
+        @"description": @"About > Diagnostics shows what was paused or turned off after a crash, with a one-tap button to turn it back on and retry."},
+    ],
     @"1.0.0-beta.15": @[
       @{@"icon": @"shield", @"title": @"Crash overhaul",
         @"description": @"The heavy machinery was rebuilt lean: scrolling no longer queues thousands of checks, cells no longer trigger full applies, and settings reads are cached instead of scanning every row. Same features, far less work per frame."},
@@ -239,7 +256,14 @@ NSString *const TKVersion = @"1.0.0-beta.15";
 - (void)setBool:(BOOL)value forKey:(NSString *)key {
   if (!key) return;
   [self.defaults setBool:value forKey:[self fullKey:key]];
+  // Remember the most recently flipped toggle: if the next launch
+  // dies inside its apply group, recovery can name/disable just this
+  // one instead of every toggle in the group.
+  [self.defaults setObject:key forKey:@"tokify.lastChangedKey"];
+  [self.defaults setDouble:NSDate.date.timeIntervalSince1970
+                    forKey:@"tokify.lastChangedAt"];
   [self invalidateCacheForKey:key];
+  [self persistDefaults];
   [self postSettingsChanged];
 }
 - (NSString *)stringForKey:(NSString *)key {
@@ -249,8 +273,21 @@ NSString *const TKVersion = @"1.0.0-beta.15";
 - (void)setString:(NSString *)value forKey:(NSString *)key {
   if (!key) return;
   [self.defaults setObject:value ?: @"" forKey:[self fullKey:key]];
+  [self.defaults setObject:key forKey:@"tokify.lastChangedKey"];
+  [self.defaults setDouble:NSDate.date.timeIntervalSince1970
+                    forKey:@"tokify.lastChangedAt"];
   [self invalidateCacheForKey:key];
+  [self persistDefaults];
   [self postSettingsChanged];
+}
+- (void)invalidateAllCaches {
+  // Recovery paths write defaults directly (no settingsChanged during
+  // install); the value cache must not keep serving pre-crash values.
+  @synchronized (self) {
+    [_valueCache removeAllObjects];
+    _accentCache = nil;
+    _saturationCached = NO;
+  }
 }
 
 - (NSString *)accentHex {
@@ -292,6 +329,7 @@ NSString *const TKVersion = @"1.0.0-beta.15";
   if (![accentHex isKindOfClass:NSString.class]) return;
   [self.defaults setObject:accentHex forKey:@"tokify.accent"];
   @synchronized (self) { _accentCache = nil; }
+  [self persistDefaults];
 }
 - (NSString *)accentName {
   return [self.defaults stringForKey:@"tokify.accentName"] ?: @"Mint";
@@ -299,6 +337,7 @@ NSString *const TKVersion = @"1.0.0-beta.15";
 - (void)setAccentName:(NSString *)accentName {
   if (![accentName isKindOfClass:NSString.class]) return;
   [self.defaults setObject:accentName forKey:@"tokify.accentName"];
+  [self persistDefaults];
 }
 - (double)saturation {
   @synchronized (self) {
@@ -317,6 +356,7 @@ NSString *const TKVersion = @"1.0.0-beta.15";
     _saturationCache = clean;
     _saturationCached = YES;
   }
+  [self persistDefaults];
 }
 
 + (NSArray<NSArray<NSString *> *> *)accents {

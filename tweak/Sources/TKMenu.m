@@ -2023,6 +2023,11 @@ static UIView *TKLogoTile(CGFloat size) {
     [body.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-16],
   ]];
   [sheet.stack addArrangedSubview:box];
+  if (TKFeaturesHasRecovery()) {
+    UIButton *retry = [sheet bigButton:@"Turn paused group back on" style:0];
+    [retry addTarget:self action:@selector(retryRecovery:)
+        forControlEvents:UIControlEventTouchUpInside];
+  }
   UIButton *copy = [sheet bigButton:@"Copy diagnostics" style:0];
   copy.accessibilityValue = text;
   [copy addTarget:self action:@selector(copyDiagnostics:)
@@ -2031,6 +2036,11 @@ static UIView *TKLogoTile(CGFloat size) {
   [done addTarget:self action:@selector(dismissSheet)
       forControlEvents:UIControlEventTouchUpInside];
   [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)retryRecovery:(UIButton *)sender {
+  TKFeaturesRetryRecovery();
+  [self toast:@"Paused group back on"];
+  [self dismissSheet];
 }
 - (void)copyDiagnostics:(UIButton *)sender {
   UIPasteboard.generalPasteboard.string = sender.accessibilityValue;
