@@ -331,6 +331,13 @@ static void TKDetectUpdateLaunch(void) {
   NSString *last = [defaults stringForKey:@"tokify.lastVersion"];
   if (![last isEqualToString:TKVersion]) {
     TKUpdateLaunch = YES;
+    // Beta 17: a new version may fix the crashing group (auto-scroll
+    // in beta 16), so offences do not carry across updates. Dieu can
+    // turn the feature back on and it gets a clean first offence;
+    // quarantine/auto-disable within this version still protect him.
+    for (NSString *group in TKGroupKeys())
+      [defaults removeObjectForKey:
+          [@"tokify.groupOffence." stringByAppendingString:group]];
     // Beta 16: never stack update pause on a recovered crash group —
     // quarantine already isolates the suspect; pausing everything
     // else is what read as "everything turn off".
@@ -477,28 +484,68 @@ static UIWindow *TKAppWindow(void) {
 }
 
 static void TKToast(NSString *message) {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ TKToast(message); });
+    return;
+  }
   UIWindow *window = TKAppWindow();
-  if (!window) return;
-  UILabel *toast = [UILabel new];
-  toast.text = message;
-  toast.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-  toast.textColor = [TKSettings colorFromHex:@"#0d1a10"];
-  toast.backgroundColor = TKAppearanceAccent();
-  toast.textAlignment = NSTextAlignmentCenter;
-  toast.layer.cornerRadius = 18;
-  toast.layer.masksToBounds = YES;
-  [toast sizeToFit];
-  CGRect frame = toast.frame;
-  frame.size.width += 36;
-  frame.size.height = 36;
-  frame.origin = CGPointMake((window.bounds.size.width - frame.size.width) / 2,
-                             window.bounds.size.height - 150);
-  toast.frame = frame;
-  toast.alpha = 0;
-  [window addSubview:toast];
-  [UIView animateWithDuration:0.25 animations:^{ toast.alpha = 1; } completion:^(BOOL done) {
-    [UIView animateWithDuration:0.3 delay:1.2 options:0 animations:^{ toast.alpha = 0; }
-                     completion:^(BOOL done2) { [toast removeFromSuperview]; }];
+  if (!window || !message.length) return;
+  // Beta 17: compact rounded card above the tab bar, not the old
+  // full-width single-line banner (sizeToFit made long recovery
+  // messages wider than the screen, clipped at both edges in Dieu's
+  // beta 16 video). Text wraps fully; one toast at a time.
+  for (UIView *old in [window.subviews copy])
+    if (old.tag == 0x544B54) [old removeFromSuperview];
+  UIColor *accent = TKAppearanceAccent();
+  UIView *card = [UIView new];
+  card.tag = 0x544B54;
+  card.backgroundColor = accent;
+  card.layer.cornerRadius = 18;
+  card.layer.cornerCurve = kCACornerCurveContinuous;
+  card.layer.shadowColor = UIColor.blackColor.CGColor;
+  card.layer.shadowOpacity = 0.35;
+  card.layer.shadowRadius = 12;
+  card.layer.shadowOffset = CGSizeMake(0, 4);
+  card.userInteractionEnabled = NO;
+  card.translatesAutoresizingMaskIntoConstraints = NO;
+  UILabel *label = [UILabel new];
+  label.text = message;
+  label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+  label.textColor = TKOnAccentInk(accent);
+  label.textAlignment = NSTextAlignmentCenter;
+  label.numberOfLines = 0;
+  label.lineBreakMode = NSLineBreakByWordWrapping;
+  label.translatesAutoresizingMaskIntoConstraints = NO;
+  [card addSubview:label];
+  [window addSubview:card];
+  [NSLayoutConstraint activateConstraints:@[
+    [card.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
+    [card.leadingAnchor constraintGreaterThanOrEqualToAnchor:
+        window.leadingAnchor constant:24],
+    [card.trailingAnchor constraintLessThanOrEqualToAnchor:
+        window.trailingAnchor constant:-24],
+    [card.widthAnchor constraintLessThanOrEqualToConstant:340],
+    [card.bottomAnchor constraintEqualToAnchor:
+        window.safeAreaLayoutGuide.bottomAnchor constant:-92],
+    [label.leadingAnchor constraintEqualToAnchor:card.leadingAnchor
+                                        constant:16],
+    [label.trailingAnchor constraintEqualToAnchor:card.trailingAnchor
+                                         constant:-16],
+    [label.topAnchor constraintEqualToAnchor:card.topAnchor constant:11],
+    [label.bottomAnchor constraintEqualToAnchor:card.bottomAnchor
+                                       constant:-11],
+  ]];
+  card.alpha = 0;
+  card.transform = CGAffineTransformMakeTranslation(0, 8);
+  // Long messages stay up long enough to read.
+  NSTimeInterval hold = MIN(5.0, MAX(2.2, message.length / 28.0));
+  [UIView animateWithDuration:0.25 animations:^{
+    card.alpha = 1;
+    card.transform = CGAffineTransformIdentity;
+  } completion:^(BOOL done) {
+    [UIView animateWithDuration:0.3 delay:hold options:0 animations:^{
+      card.alpha = 0;
+    } completion:^(BOOL done2) { [card removeFromSuperview]; }];
   }];
 }
 
@@ -1033,6 +1080,7 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
 static __weak AVPlayer *TKCurrentPlayer;
 static BOOL TKHoldSpeedActive;
 static NSTimeInterval TKLastAdvance;
+static __weak AVPlayerItem *TKLastAdvancedItem;
 static id TKTimeObserver;
 static __weak AVPlayer *TKObservedPlayer;
 
@@ -1245,25 +1293,72 @@ static UIScrollView *TKFeedScrollView(void) {
 }
 
 static __weak UIViewController *TKFeedViewController;
+// Beta 17 auto-scroll crash fix. Beta 16 evidence: feedScroll group
+// quarantined, then features.autoScroll auto-disabled after two
+// crashes. The old advance trusted a remembered feed VC (possibly
+// off-screen/replaced), called an unverified scrollToNextVideo
+// signature, could fire repeatedly from loop + near-end + end
+// notification, and had no photo/carousel guard (Dieu's video shows
+// 1/2, 2/2 photo posts). Now: main thread, app active, menu closed,
+// real video item with finite duration, one advance per item with
+// cooldown, VC alive and on screen, selector signature verified,
+// marker+breadcrumb around the advance so any crash is attributed
+// to feedScroll, paging-scroll fallback only when not dragging.
 static void TKAdvanceFeed(void) {
-  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-  if (now - TKLastAdvance < 2.0) return;
-  TKLastAdvance = now;
-  UIViewController *feedVC = TKFeedViewController;
-  if (feedVC && [feedVC respondsToSelector:@selector(scrollToNextVideo)]) {
-    TKGuarded(@"scrollToNextVideo", ^{
-      ((void (*)(id, SEL))objc_msgSend)(feedVC,
-          @selector(scrollToNextVideo));
-    });
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ TKAdvanceFeed(); });
     return;
   }
-  UIScrollView *feed = TKFeedScrollView();
-  if (!feed) return;
-  CGFloat page = feed.bounds.size.height;
-  CGFloat target = feed.contentOffset.y + page;
-  CGFloat maxOffset = feed.contentSize.height - page;
-  if (target > maxOffset + 1) return;
-  [feed setContentOffset:CGPointMake(feed.contentOffset.x, target) animated:YES];
+  if (TKSafeMode || TKMenuPresented || !TKOn(@"features.autoScroll") ||
+      TKOn(@"playback.loop"))
+    return;
+  if (UIApplication.sharedApplication.applicationState !=
+      UIApplicationStateActive)
+    return;
+  AVPlayer *player = TKCurrentPlayer;
+  AVPlayerItem *item = player.currentItem;
+  if (!player || !item) return;
+  double duration = CMTimeGetSeconds(item.duration);
+  // Photo/carousel posts and live have no finite video duration:
+  // never auto-advance them.
+  if (!isfinite(duration) || duration < 0.5) return;
+  if (TKLastAdvancedItem == item) return;
+  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+  if (now - TKLastAdvance < 2.5) return;
+  TKLastAdvance = now;
+  TKLastAdvancedItem = item;
+  TKCrumb(@"autoScroll advance");
+  TKMarkerWrite(@"feedScroll");
+  TKGuarded(@"autoScrollAdvance", ^{
+    UIViewController *feedVC = TKFeedViewController;
+    BOOL onScreen = feedVC && feedVC.isViewLoaded &&
+        feedVC.view.window != nil && !feedVC.presentedViewController;
+    Method method = feedVC ? class_getInstanceMethod(feedVC.class,
+        @selector(scrollToNextVideo)) : NULL;
+    // Only the exact no-argument signature is safe to call blind.
+    if (onScreen && method &&
+        method_getNumberOfArguments(method) == 2) {
+      ((void (*)(id, SEL))objc_msgSend)(feedVC,
+          @selector(scrollToNextVideo));
+      return;
+    }
+    UIScrollView *feed = TKFeedScrollView();
+    if (!feed || feed.isDragging || feed.isDecelerating) return;
+    CGFloat page = feed.bounds.size.height;
+    if (page < 300) return;
+    CGFloat target = feed.contentOffset.y + page;
+    CGFloat maxOffset = feed.contentSize.height - page;
+    if (target > maxOffset + 1) return;
+    [feed setContentOffset:CGPointMake(feed.contentOffset.x, target)
+                  animated:YES];
+  });
+  // Clear the marker once the advance has had time to settle; a
+  // crash inside that window is attributed to feedScroll, a clean
+  // background/terminate clears it via the usual paths.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    TKMarkerClear();
+  });
 }
 
 static void TKVideoEnded(AVPlayerItem *item) {
@@ -3130,6 +3225,14 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
   UIColor *accent = TKAppearanceAccent();
   __block UIView *tabContainer = nil;
   __block UIView *topTabParent = nil;
+  // Beta 17: top-row candidates for position-based hide. TikTok
+  // 48.1.0 top bar is LIVE | <city> | Following | Shop | For You;
+  // exact-label matching missed it (labels may carry suffixes, city
+  // name unknown, Shop/LIVE were not in the hide set). Collect
+  // short labelled items in the top strip; after the walk, if a row
+  // of >=3 shares a baseline and includes Following/For You, the
+  // whole row is the tab bar.
+  __block NSMutableArray<UIView *> *topRow = [NSMutableArray array];
   TKWalk(window, 0, ^(UIView *view) {
     if (TKIsTokifyView(view) || view.hidden) return;
     if (view.window != window) return;
@@ -3192,11 +3295,19 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
       }
       return;
     }
-    // --- top tabs Following / For You (+ LIVE entry)
-    if (frame.origin.y < 190 && frame.origin.x > w * 0.08 &&
-        frame.origin.x < w * 0.95 && frame.size.width < w * 0.55 &&
+    // Top-strip row candidates (see topRow above): short label,
+    // tab-sized, below the status bar, above the feed chrome.
+    if (frame.origin.y >= 36 && frame.origin.y < 175 &&
+        frame.size.height >= 16 && frame.size.height <= 64 &&
+        frame.size.width >= 28 && frame.size.width <= w * 0.42 &&
+        label.length >= 2 && label.length <= 40 &&
+        !TKLabelHas(label, @[@"search", @"profile picture", @"avatar"]))
+      [topRow addObject:view];
+    // --- top tabs Following / For You (+ LIVE / Shop entries)
+    if (frame.origin.y < 190 && frame.origin.x > w * 0.04 &&
+        frame.origin.x < w * 0.97 && frame.size.width < w * 0.55 &&
         TKLabelHas(label, @[@"following", @"for you", @"friends",
-                            @"explore"])) {
+                            @"explore", @"shop", @"live"])) {
       topTabs++;
       // Hide the whole tab-control container, not just the label:
       // the underline/container otherwise stays and TikTok re-shows
@@ -3212,10 +3323,20 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
           tabControl = v;
         else if (vf.size.height > 110) break;
       }
+      // LIVE / Shop entries also obey their own toggles when
+      // Hide top tabs is off.
+      BOOL entryHide = hideTabs ||
+          (hideLive && TKLabelHas(label, @[@"live"]) &&
+           !TKLabelHas(label, @[@"following", @"for you"])) ||
+          (TKOn(@"feed.hideShop") && TKLabelHas(label, @[@"shop"]) &&
+           !TKLabelHas(label, @[@"following", @"for you"]));
+      // Container only hides with Hide top tabs; a LIVE/Shop-only
+      // hide must not take the whole tab bar with it.
       TKSetHiddenByTokify(tabControl, hideTabs);
-      if (tabControl != view) TKSetHiddenByTokify(view, hideTabs);
+      if (tabControl != view || entryHide)
+        TKSetHiddenByTokify(view, entryHide);
       if (hideTabs) TKHideTopTabsHidden = topTabs;
-      if (!hideTabs) {
+      if (!entryHide) {
         TKTintSubtree(view, accent, coloursAccent, 0);
         if (coloursAccent) topTinted++;
       }
@@ -3310,6 +3431,47 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
       return;
     }
   });
+  // Beta 17 position-based top-row hide/restore: group candidates
+  // by baseline; a row with >=3 items including Following or
+  // For You is the top tab bar (city tab included by position,
+  // whatever it is called). Hide every item in that row when
+  // hideTabs is on; restore when off. Search icon (unlabelled /
+  // excluded above) stays.
+  {
+    NSMutableDictionary<NSNumber *, NSMutableArray<UIView *> *> *rows =
+        [NSMutableDictionary dictionary];
+    for (UIView *candidate in topRow) {
+      CGRect cf = [candidate convertRect:candidate.bounds toView:window];
+      NSNumber *baseline = @(llround((cf.origin.y + cf.size.height / 2) / 14.0));
+      if (!rows[baseline]) rows[baseline] = [NSMutableArray array];
+      [rows[baseline] addObject:candidate];
+    }
+    for (NSNumber *baseline in rows) {
+      NSArray<UIView *> *row = rows[baseline];
+      if (row.count < 3) continue;
+      BOOL hasFeedTab = NO;
+      for (UIView *candidate in row)
+        if (TKLabelHas(TKViewLabel(candidate),
+                       @[@"following", @"for you"]))
+          hasFeedTab = YES;
+      if (!hasFeedTab) continue;
+      for (UIView *candidate in row) {
+        // Only tab-sized items were collected; hide those directly.
+        // LIVE/Shop keep their own toggles when hideTabs is off.
+        NSString *clabel = TKViewLabel(candidate);
+        BOOL entryHide = hideTabs ||
+            (hideLive && TKLabelHas(clabel, @[@"live"])) ||
+            (TKOn(@"feed.hideShop") && TKLabelHas(clabel, @[@"shop"]));
+        TKSetHiddenByTokify(candidate, entryHide);
+      }
+      if (hideTabs) {
+        topTabs = MAX(topTabs, (NSInteger)row.count);
+        TKHideTopTabsHidden = MAX(TKHideTopTabsHidden,
+                                  (NSInteger)row.count);
+      }
+      break;
+    }
+  }
   // Capsule pill behind top tabs (common parent), restorable.
   if (topTabParent && topTabs >= 2 && !hideTabs) {
     CGRect pf = [topTabParent convertRect:topTabParent.bounds toView:window];

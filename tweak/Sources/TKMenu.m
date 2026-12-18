@@ -2585,7 +2585,7 @@ static UIView *TKLogoTile(CGFloat size) {
   toast.layer.borderColor = TKLine().CGColor;
   toast.clipsToBounds = YES;
   toast.textAlignment = NSTextAlignmentCenter;
-  toast.numberOfLines = 2;
+  toast.numberOfLines = 0; // beta 17: never truncate
   toast.alpha = 0;
   toast.translatesAutoresizingMaskIntoConstraints = NO;
   [self.view addSubview:toast];
