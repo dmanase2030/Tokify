@@ -4,6 +4,41 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.15
+
+- **Crash overhaul, lean rebuild** — Dieu: "The app keep crashing
+  fix that and all crash and other that may crash". Suspect
+  machinery rebuilt rather than patched: `setContentOffset:` no
+  longer schedules a dispatch block per scroll frame (one pending
+  settle check, dragging/decelerating re-checked); cell
+  `didMoveToWindow` no longer triggers full applies (scroll-settle
+  + viewDidAppear + menu-close cover it); one shared 3500-node
+  walk budget per apply (nested walks used to reset it to 6000,
+  effectively unbounded), hidden subtrees skipped, per-node
+  exception guard; settings reads cached (every read used to scan
+  all 110 rows, in hot hooks); label font hook early-outs when no
+  font feature is on; motion blur throttled; re-apply throttled to
+  2.5s with one trailing apply and never while dragging,
+  backgrounding or menu-open; injection detection throttled per
+  view controller with a single 1500-node drawer label pass (was
+  six 6000-node searches per appearing VC).
+- **Dangling targets** — creator-bar and gesture targets were
+  replaced statics: previous instances deallocated while buttons /
+  recognizers still pointed at them. One shared target each.
+- **Memory caps** — learning dictionaries capped, model learning
+  only when a consuming feature is on, feed filter early-outs,
+  watch-stats seen-set in memory with batched persistence (was
+  copy/scan/rewrite of up to 5000 IDs per new model).
+- **Menu/import hardening** — search rebuild debounced, rebuild
+  reentrancy guard, import file/share-code size caps, malformed
+  import shapes rejected (non-dict values, arbitrary custom
+  preset, oversized bookmarks/fields), text editor cap.
+- **Crash breadcrumbs** — persisted ring of the last 20 events
+  (launch, stage, menu open/close, settings change, apply,
+  background, safe mode, auto-disable, guarded failures) in
+  Documents, shown in About > Diagnostics with last apply time
+  and stage. Written only on significant events, never per frame.
+
 ## 1.0.0-beta.14
 
 - **Hide tabs stays hidden** — Dieu: "The hide tab don't work".

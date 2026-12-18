@@ -2,9 +2,14 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 14**, built by Dieu.
+request. Version **1.0.0 beta 15**, built by Dieu.
 
-Beta 13 makes Appearance change TikTok itself, not only the menu:
+Beta 15 is a crash overhaul: the scroll/cell/apply machinery was
+rebuilt lean (one pending scroll-settle check instead of a block per
+frame, no full applies from cell appearance, one shared walk budget
+per apply, cached settings reads), dangling gesture/creator targets
+fixed, learning/stats memory capped, and About > Diagnostics gains
+crash breadcrumbs (last 20 events) plus last apply time. Beta 13 makes Appearance change TikTok itself, not only the menu:
 theme pack / accent / saturation tint the tab bar, Following / For
 You, right rail, Follow buttons, captions and progress bar on menu
 close, with originals restored when switched off/default. Diagnostics
@@ -65,7 +70,7 @@ pipeline with your decrypted TikTok IPA link, the same way Flytify does:
 3. The `ipa` workflow runs checks, then `build-ipa` on a Mac
    (`m4pro.medium`, Xcode 27.3 — Mac jobs use CircleCI credits): Theos,
    tools, fetch + validate the IPA, `gmake release`, inject.
-4. Download **`tokify-1.0.0-beta.14.ipa`** from the `build-ipa` job's
+4. Download **`tokify-1.0.0-beta.15.ipa`** from the `build-ipa` job's
    **Artifacts** tab (under `tokify-ipa/`). Rename `.zip` to `.ipa` if
    your browser did that.
 
@@ -81,7 +86,7 @@ no `GITHUB_TOKEN` is needed for this build.
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.14.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.15.ipa` as the build artifact.
 
 ### Locally
 
@@ -89,7 +94,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.14.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.15.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
