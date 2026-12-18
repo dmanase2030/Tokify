@@ -1,11 +1,13 @@
 #import <UIKit/UIKit.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "TKMenu.h"
+#import "TKFeatures.h"
 #import "TKSettings.h"
 
-// Tokify entry point. Clean-built: no third-party tweak code. TikTok-internal
-// features are stored-only in beta 1 (see README) until their classes are
-// inspected on a real device; everything wired here is generic UIKit.
+// Tokify entry point. Clean-built: no third-party tweak code. Beta 2 wires
+// the TikTok-internal features through TKFeatures (defensive runtime
+// discovery, silent no-op when a target is absent); see README for the
+// honest wired vs stored-only list.
 
 @interface TKMenuViewController (TKClose)
 - (void)tkCloseMenu;
@@ -218,7 +220,14 @@ static void TKAuthenticateIfNeeded(void) {
 }
 
 %ctor {
+  TKFeaturesInstall();
   dispatch_async(dispatch_get_main_queue(), ^{
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"tokify.cleanMode"
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKButtonWindow.hidden = [note.object boolValue] || TKButtonHiddenForSession;
+    }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil queue:NSOperationQueue.mainQueue

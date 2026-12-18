@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.1";
+NSString *const TKVersion = @"1.0.0-beta.2";
 
 @implementation TKSettings
 
@@ -16,6 +16,16 @@ NSString *const TKVersion = @"1.0.0-beta.1";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.2": @[
+      @{@"icon": @"bolt", @"title": @"The tweaks are live",
+        @"description": @"Auto-scroll, progress bar, playback speed, loop and hold for 2x now work in the real feed."},
+      @{@"icon": @"eye.slash", @"title": @"Cleaner feed",
+        @"description": @"Hide Shop, LIVE, the right rail, captions and top tabs. Two-finger long-press for clean mode."},
+      @{@"icon": @"person", @"title": @"Avatars and names",
+        @"description": @"Avatar shapes, accent rings, name colours and the Tokify badge render in TikTok itself."},
+      @{@"icon": @"shield", @"title": @"Confirm before you tap",
+        @"description": @"Confirm like, follow and share, copy any caption with a long-press, open links in Safari."},
+    ],
     @"1.0.0-beta.1": @[
       @{@"icon": @"paintpalette", @"title": @"Appearance, live",
         @"description": @"Pick an accent and the whole app follows — preview, tab bar, likes and all."},
@@ -60,6 +70,8 @@ NSString *const TKVersion = @"1.0.0-beta.1";
 }
 - (void)setBool:(BOOL)value forKey:(NSString *)key {
   [self.defaults setBool:value forKey:[self fullKey:key]];
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
 }
 - (NSString *)stringForKey:(NSString *)key {
   id stored = [self.defaults objectForKey:[self fullKey:key]];
@@ -69,6 +81,8 @@ NSString *const TKVersion = @"1.0.0-beta.1";
 }
 - (void)setString:(NSString *)value forKey:(NSString *)key {
   [self.defaults setObject:value ?: @"" forKey:[self fullKey:key]];
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
 }
 
 - (NSString *)accentHex {
@@ -144,7 +158,7 @@ NSString *const TKVersion = @"1.0.0-beta.1";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": @"1.0.0", @"beta": @1,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @2,
            @"accent": self.accentHex, @"accentName": self.accentName,
            @"saturation": @(self.saturation), @"toggles": toggles, @"values": values};
 }

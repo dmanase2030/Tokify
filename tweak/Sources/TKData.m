@@ -103,9 +103,9 @@
         @{@"key":@"exportSettings",@"title":@"Export settings",@"desc":@"download tokify-settings.json",@"icon":@"square.and.arrow.up",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"shareCode",@"title":@"Copy share code",@"desc":@"one code that carries your whole setup",@"icon":@"chevron.left.forwardslash.chevron.right",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"importSettings",@"title":@"Import settings",@"desc":@"from a file, or a pasted code",@"icon":@"square.and.arrow.down",@"type":@"a",@"default":@"",@"options":@[]},
-        @{@"key":@"reset",@"title":@"Reset Tokify",@"desc":@"every setting back to beta 1 defaults",@"icon":@"trash",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"reset",@"title":@"Reset Tokify",@"desc":@"every setting back to the defaults",@"icon":@"trash",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
-      @{@"id":@"about",@"title":@"About",@"desc":@"version, what's new",@"icon":@"rosette",@"isNew":@NO,@"sub":@"Tokify 1.0.0, beta 1. Built by Dieu.",@"rows":@[
+      @{@"id":@"about",@"title":@"About",@"desc":@"version, what's new",@"icon":@"rosette",@"isNew":@NO,@"sub":@"Tokify 1.0.0, beta 2. Built by Dieu.",@"rows":@[
         @{@"key":@"whatsNew",@"title":@"What's new",@"desc":@"the highlights for this version",@"icon":@"sparkles",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"version",@"title":@"Version",@"desc":@"the build you are running",@"icon":@"rosette",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"replaySetup",@"title":@"Replay setup",@"desc":@"see the first-load sheet again",@"icon":@"arrow.clockwise",@"type":@"a",@"default":@"",@"options":@[]},

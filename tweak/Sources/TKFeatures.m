@@ -1,0 +1,1287 @@
+#import "TKFeatures.h"
+#import "TKSettings.h"
+#import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
+#import <Photos/Photos.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+
+// ---------------------------------------------------------------- settings
+
+static BOOL TKOn(NSString *key) { return [TKSettings.shared boolForKey:key]; }
+static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
+
+static BOOL TKIsTokifyView(UIView *view) {
+  // Our own windows sit above UIWindowLevelNormal; never restyle them.
+  if (view.window && view.window.windowLevel > UIWindowLevelNormal) return YES;
+  for (UIView *v = view; v; v = v.superview)
+    if ([NSStringFromClass(v.class) hasPrefix:@"TK"]) return YES;
+  return NO;
+}
+
+static UIWindow *TKAppWindow(void) {
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) continue;
+    for (UIWindow *window in ((UIWindowScene *)scene).windows)
+      if (window.windowLevel == UIWindowLevelNormal && !window.hidden) return window;
+  }
+  return nil;
+}
+
+static void TKToast(NSString *message) {
+  UIWindow *window = TKAppWindow();
+  if (!window) return;
+  UILabel *toast = [UILabel new];
+  toast.text = message;
+  toast.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+  toast.textColor = [TKSettings colorFromHex:@"#0d1a10"];
+  toast.backgroundColor = TKSettings.shared.accentColor;
+  toast.textAlignment = NSTextAlignmentCenter;
+  toast.layer.cornerRadius = 18;
+  toast.layer.masksToBounds = YES;
+  [toast sizeToFit];
+  CGRect frame = toast.frame;
+  frame.size.width += 36;
+  frame.size.height = 36;
+  frame.origin = CGPointMake((window.bounds.size.width - frame.size.width) / 2,
+                             window.bounds.size.height - 150);
+  toast.frame = frame;
+  toast.alpha = 0;
+  [window addSubview:toast];
+  [UIView animateWithDuration:0.25 animations:^{ toast.alpha = 1; } completion:^(BOOL done) {
+    [UIView animateWithDuration:0.3 delay:1.2 options:0 animations:^{ toast.alpha = 0; }
+                     completion:^(BOOL done2) { [toast removeFromSuperview]; }];
+  }];
+}
+
+// Swizzle helper: exchanges implementations only when both sides exist.
+static void TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod) {
+  if (!cls) return;
+  Method a = classMethod ? class_getClassMethod(cls, original)
+                         : class_getInstanceMethod(cls, original);
+  Method b = classMethod ? class_getClassMethod(cls, replacement)
+                         : class_getInstanceMethod(cls, replacement);
+  if (!a || !b) return;
+  // Always write on the target class only, never exchange in place:
+  // the replacement may live on a shared superclass/category (e.g. the
+  // NSObject feed-filter category hooked onto several response classes),
+  // and exchanging would rewrite it for every other class.
+  Class target = classMethod ? object_getClass(cls) : cls;
+  IMP originalIMP = method_getImplementation(a);
+  if (class_addMethod(target, original, method_getImplementation(b),
+                      method_getTypeEncoding(b))) {
+    // Original was inherited; replacement now shadows it locally and
+    // the replacement selector reaches the inherited implementation.
+    class_replaceMethod(target, replacement, originalIMP,
+                        method_getTypeEncoding(a));
+  } else {
+    IMP replaced = class_replaceMethod(target, original,
+                                       method_getImplementation(b),
+                                       method_getTypeEncoding(b));
+    class_replaceMethod(target, replacement,
+                        replaced ?: originalIMP, method_getTypeEncoding(a));
+  }
+}
+
+static id TKSafeKV(id object, NSString *key) {
+  if (!object || !key) return nil;
+  @try {
+    return [object valueForKey:key];
+  } @catch (NSException *e) {
+    return nil;
+  }
+}
+
+// ------------------------------------------------------- exact-count memory
+// Raw counts seen in feed models, keyed by their abbreviated label text
+// ("12.4K"). A label is only rewritten when its text maps to exactly one
+// raw value, so a wrong number is never shown.
+static NSMutableDictionary<NSString *, NSNumber *> *TKExactCounts;
+static NSMutableSet<NSString *> *TKAmbiguousCounts;
+
+static NSString *TKAbbreviated(long long value) {
+  if (value < 1000) return [NSString stringWithFormat:@"%lld", value];
+  double scaled = value;
+  NSString *suffix = @"K";
+  if (value >= 1000000) { scaled = value / 1000000.0; suffix = @"M"; }
+  else scaled = value / 1000.0;
+  if (scaled >= 100) return [NSString stringWithFormat:@"%.0f%@", scaled, suffix];
+  NSString *text = [NSString stringWithFormat:@"%.1f%@", scaled, suffix];
+  return [text stringByReplacingOccurrencesOfString:@".0" withString:@""];
+}
+
+static void TKRememberCount(id raw) {
+  if (![raw isKindOfClass:NSNumber.class]) return;
+  long long value = [raw longLongValue];
+  if (value < 1000) return;
+  NSString *key = TKAbbreviated(value);
+  NSNumber *existing = TKExactCounts[key];
+  if (existing && existing.longLongValue != value) {
+    [TKAmbiguousCounts addObject:key];
+    [TKExactCounts removeObjectForKey:key];
+  } else if (![TKAmbiguousCounts containsObject:key]) {
+    TKExactCounts[key] = @(value);
+  }
+}
+
+static void TKLearnFromAweme(id aweme) {
+  id stats = TKSafeKV(aweme, @"statistics");
+  if (!stats) return;
+  for (NSString *key in @[@"diggCount", @"commentCount", @"shareCount",
+                          @"playCount", @"collectCount", @"forwardCount"])
+    TKRememberCount(TKSafeKV(stats, key));
+}
+
+// ------------------------------------------------------------ feed filtering
+// Hide LIVE / hide suggested run on the model list before TikTok renders
+// it. Response classes vary by build; each is hooked only if it exists.
+static NSArray *TKFilterAwemeList(NSArray *list) {
+  if (![list isKindOfClass:NSArray.class]) return list;
+  BOOL hideLive = TKOn(@"feed.hideLive");
+  BOOL hideSuggested = TKOn(@"feed.hideSuggested");
+  NSMutableArray *kept = [NSMutableArray arrayWithCapacity:list.count];
+  for (id aweme in list) {
+    TKLearnFromAweme(aweme);
+    BOOL drop = NO;
+    if (hideLive) {
+      id isLive = TKSafeKV(aweme, @"isLive");
+      id type = TKSafeKV(aweme, @"awemeType");
+      if (([isLive isKindOfClass:NSNumber.class] && [isLive boolValue]) ||
+          ([type isKindOfClass:NSNumber.class] && [type integerValue] == 101))
+        drop = YES;
+    }
+    if (!drop && hideSuggested) {
+      NSString *name = NSStringFromClass([aweme class]);
+      id suggested = TKSafeKV(aweme, @"isSuggested");
+      if ([name containsString:@"Suggest"] ||
+          ([suggested isKindOfClass:NSNumber.class] && [suggested boolValue]))
+        drop = YES;
+    }
+    if (!drop) [kept addObject:aweme];
+  }
+  return kept;
+}
+
+@interface NSObject (TKFeedFilter)
+- (void)tk_setAwemeList:(id)list;
+@end
+@implementation NSObject (TKFeedFilter)
+- (void)tk_setAwemeList:(id)list {
+  [self tk_setAwemeList:TKFilterAwemeList(list)];
+}
+@end
+
+// ------------------------------------------------------------------ playback
+
+static __weak AVPlayer *TKCurrentPlayer;
+static BOOL TKHoldSpeedActive;
+static NSTimeInterval TKLastAdvance;
+static id TKTimeObserver;
+static __weak AVPlayer *TKObservedPlayer;
+
+static float TKDesiredRate(void) {
+  if (TKHoldSpeedActive && TKOn(@"playback.holdSpeed")) return 2.0f;
+  NSString *speed = TKPick(@"playback.speed");
+  float rate = [speed floatValue];
+  return rate > 0 ? rate : 1.0f;
+}
+
+// Progress bar overlay (own window, touches only on the bar itself).
+@interface TKBarWindow : UIWindow
+@property (nonatomic, weak) UIView *touchView;
+@end
+@implementation TKBarWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  return hit == self.touchView ? hit : nil;
+}
+@end
+
+static TKBarWindow *TKProgressWindow;
+static UIView *TKProgressTrack;
+static UIView *TKProgressFill;
+
+@interface TKProgressTarget : NSObject
+@end
+@implementation TKProgressTarget
+- (void)scrub:(UIPanGestureRecognizer *)gesture {
+  AVPlayer *player = TKCurrentPlayer;
+  AVPlayerItem *item = player.currentItem;
+  if (!item) return;
+  double duration = CMTimeGetSeconds(item.duration);
+  if (!isfinite(duration) || duration <= 0) return;
+  CGPoint point = [gesture locationInView:TKProgressTrack];
+  double fraction = MAX(0, MIN(1, point.x / MAX(1, TKProgressTrack.bounds.size.width)));
+  [player seekToTime:CMTimeMakeWithSeconds(duration * fraction, NSEC_PER_SEC)
+     toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+}
+@end
+
+static void TKEnsureProgressBar(void) {
+  if (TKProgressWindow) return;
+  UIWindow *app = TKAppWindow();
+  if (!app) return;
+  TKProgressWindow = [[TKBarWindow alloc] initWithWindowScene:app.windowScene];
+  TKProgressWindow.windowLevel = UIWindowLevelNormal + 1;
+  TKProgressWindow.backgroundColor = UIColor.clearColor;
+  UIViewController *vc = [UIViewController new];
+  vc.view.backgroundColor = UIColor.clearColor;
+  TKProgressWindow.rootViewController = vc;
+  CGRect bounds = app.bounds;
+  TKProgressTrack = [[UIView alloc] initWithFrame:CGRectMake(
+      0, bounds.size.height - 86, bounds.size.width, 14)];
+  TKProgressTrack.autoresizingMask =
+      UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+  TKProgressTrack.backgroundColor = UIColor.clearColor;
+  UIView *rail = [[UIView alloc] initWithFrame:CGRectMake(0, 11, bounds.size.width, 3)];
+  rail.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+  rail.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+  TKProgressFill = [[UIView alloc] initWithFrame:CGRectMake(0, 11, 0, 3)];
+  TKProgressFill.backgroundColor = TKSettings.shared.accentColor;
+  [TKProgressTrack addSubview:rail];
+  [TKProgressTrack addSubview:TKProgressFill];
+  static TKProgressTarget *target;
+  target = [TKProgressTarget new];
+  [TKProgressTrack addGestureRecognizer:
+      [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(scrub:)]];
+  [vc.view addSubview:TKProgressTrack];
+  TKProgressWindow.touchView = TKProgressTrack;
+  TKProgressWindow.hidden = YES;
+}
+
+static void TKUpdateProgress(void) {
+  BOOL show = TKOn(@"features.progressBar") && TKCurrentPlayer &&
+              TKCurrentPlayer.rate > 0;
+  if (show) TKEnsureProgressBar();
+  if (!TKProgressWindow) return;
+  TKProgressWindow.hidden = !show;
+  if (!show) return;
+  TKProgressFill.backgroundColor = TKSettings.shared.accentColor;
+  AVPlayerItem *item = TKCurrentPlayer.currentItem;
+  double duration = item ? CMTimeGetSeconds(item.duration) : 0;
+  double now = item ? CMTimeGetSeconds(item.currentTime) : 0;
+  double fraction = (isfinite(duration) && duration > 0)
+                        ? MAX(0, MIN(1, now / duration)) : 0;
+  CGRect frame = TKProgressFill.frame;
+  frame.size.width = TKProgressTrack.bounds.size.width * fraction;
+  TKProgressFill.frame = frame;
+}
+
+// Advance the feed by one page: the largest vertical paging scroll view
+// in the app window (AWENewFeedTableView and friends are all UIScrollView).
+static UIScrollView *TKFeedScrollView(void) {
+  UIWindow *window = TKAppWindow();
+  if (!window) return nil;
+  __block UIScrollView *best = nil;
+  __block CGFloat bestArea = 0;
+  __block void (^walk)(UIView *, int) = ^(UIView *view, int depth) {
+    if (depth > 14) return;
+    if ([view isKindOfClass:UIScrollView.class] && !TKIsTokifyView(view)) {
+      UIScrollView *scroll = (UIScrollView *)view;
+      CGFloat area = scroll.bounds.size.width * scroll.bounds.size.height;
+      BOOL vertical = scroll.contentSize.height > scroll.bounds.size.height + 50;
+      if (vertical && area > bestArea && scroll.bounds.size.height > 300) {
+        best = scroll;
+        bestArea = area;
+      }
+    }
+    for (UIView *sub in view.subviews) walk(sub, depth + 1);
+  };
+  walk(window, 0);
+  return best;
+}
+
+static void TKAdvanceFeed(void) {
+  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+  if (now - TKLastAdvance < 2.0) return;
+  TKLastAdvance = now;
+  UIScrollView *feed = TKFeedScrollView();
+  if (!feed) return;
+  CGFloat page = feed.bounds.size.height;
+  CGFloat target = feed.contentOffset.y + page;
+  CGFloat maxOffset = feed.contentSize.height - page;
+  if (target > maxOffset + 1) return;
+  [feed setContentOffset:CGPointMake(feed.contentOffset.x, target) animated:YES];
+}
+
+static void TKVideoEnded(AVPlayerItem *item) {
+  AVPlayer *player = TKCurrentPlayer;
+  if (!player || player.currentItem != item) return;
+  if (TKOn(@"playback.loop")) {
+    [player seekToTime:kCMTimeZero];
+    [player play];
+  } else if (TKOn(@"features.autoScroll")) {
+    TKAdvanceFeed();
+  }
+}
+
+static void TKWatchPlayer(AVPlayer *player) {
+  if (TKObservedPlayer == player) return;
+  if (TKObservedPlayer && TKTimeObserver)
+    [TKObservedPlayer removeTimeObserver:TKTimeObserver];
+  TKTimeObserver = nil;
+  TKObservedPlayer = player;
+  if (!player) return;
+  TKTimeObserver = [player addPeriodicTimeObserverForInterval:
+                        CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC)
+      queue:dispatch_get_main_queue()
+      usingBlock:^(CMTime time) {
+        TKUpdateProgress();
+        // TikTok loops internally, so the end notification may never
+        // fire; near-end + auto-scroll (and loop off) advances instead.
+        AVPlayerItem *item = TKCurrentPlayer.currentItem;
+        if (!item || TKOn(@"playback.loop") || !TKOn(@"features.autoScroll"))
+          return;
+        double duration = CMTimeGetSeconds(item.duration);
+        double now = CMTimeGetSeconds(item.currentTime);
+        if (isfinite(duration) && duration > 3 && now > duration - 0.35 &&
+            TKCurrentPlayer.rate > 0)
+          TKAdvanceFeed();
+      }];
+}
+
+@interface AVPlayer (TKPlayback)
+- (void)tk_play;
+- (void)tk_setRate:(float)rate;
+@end
+@implementation AVPlayer (TKPlayback)
+- (void)tk_play {
+  TKCurrentPlayer = self;
+  TKWatchPlayer(self);
+  static const void *mutedKey = &mutedKey;
+  if (TKOn(@"playback.startMuted") &&
+      !objc_getAssociatedObject(self, mutedKey)) {
+    objc_setAssociatedObject(self, mutedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    self.muted = YES;
+  }
+  [self tk_play];
+  float desired = TKDesiredRate();
+  if (desired != 1.0f) [self tk_setRate:desired];
+  TKUpdateProgress();
+}
+- (void)tk_setRate:(float)rate {
+  // TikTok resets rate to 1 on each video; keep the chosen speed while
+  // playing, but never fight an explicit pause (rate 0).
+  if (rate > 0) {
+    float desired = TKDesiredRate();
+    if (desired != 1.0f) rate = desired;
+  }
+  [self tk_setRate:rate];
+}
+@end
+
+// -------------------------------------------------------------------- labels
+
+static CGFloat TKTextScale(NSString *choice) {
+  if ([choice isEqualToString:@"Small"]) return 0.85;
+  if ([choice isEqualToString:@"Large"]) return 1.15;
+  if ([choice isEqualToString:@"Extra large"]) return 1.3;
+  return 1.0;
+}
+
+static BOOL TKAncestorClassContains(UIView *view, NSArray<NSString *> *fragments) {
+  for (UIView *v = view; v; v = v.superview) {
+    NSString *name = NSStringFromClass(v.class);
+    for (NSString *fragment in fragments)
+      if ([name containsString:fragment]) return YES;
+  }
+  return NO;
+}
+
+static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
+  NSString *family = TKPick(@"font.family");
+  CGFloat scale = TKTextScale(TKPick(@"font.textSize"));
+  if (TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption"]))
+    scale *= TKTextScale(TKPick(@"appearance.captionSize"));
+  if (TKAncestorClassContains(label, @[@"Comment"]))
+    scale *= TKTextScale(TKPick(@"feed.commentSize"));
+  BOOL bold = TKOn(@"font.boldCaptions") &&
+              TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption"]);
+  if ([family isEqualToString:@"System"] && scale == 1.0 && !bold) return font;
+  CGFloat size = MAX(8, font.pointSize * scale);
+  UIFontDescriptor *descriptor = font.fontDescriptor;
+  if ([family isEqualToString:@"Rounded"])
+    descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded] ?: descriptor;
+  else if ([family isEqualToString:@"Mono"])
+    descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignMonospaced] ?: descriptor;
+  else if ([family isEqualToString:@"Serif"])
+    descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif] ?: descriptor;
+  if (bold) {
+    UIFontDescriptor *bolded = [descriptor fontDescriptorWithSymbolicTraits:
+        descriptor.symbolicTraits | UIFontDescriptorTraitBold];
+    if (bolded) descriptor = bolded;
+  }
+  return [UIFont fontWithDescriptor:descriptor size:size] ?: font;
+}
+
+@interface UILabel (TKLabels)
+- (void)tk_setText:(NSString *)text;
+- (void)tk_setFont:(UIFont *)font;
+@end
+@implementation UILabel (TKLabels)
+- (void)tk_setText:(NSString *)text {
+  if (text && TKOn(@"features.exactCounts") && !TKIsTokifyView(self)) {
+    NSNumber *exact = TKExactCounts[text];
+    if (exact) {
+      NSNumberFormatter *formatter = [NSNumberFormatter new];
+      formatter.numberStyle = NSNumberFormatterDecimalStyle;
+      NSString *formatted = [formatter stringFromNumber:exact];
+      if (formatted) text = formatted;
+    }
+  }
+  [self tk_setText:text];
+}
+- (void)tk_setFont:(UIFont *)font {
+  if (font && !TKIsTokifyView(self)) font = TKTransformedFont(font, self);
+  [self tk_setFont:font];
+}
+@end
+
+// ------------------------------------------------------- confirm like/follow
+
+static BOOL TKBypassConfirm;
+
+@interface UIControl (TKConfirm)
+- (void)tk_sendActionsForControlEvents:(UIControlEvents)events;
+@end
+@implementation UIControl (TKConfirm)
+- (void)tk_sendActionsForControlEvents:(UIControlEvents)events {
+  if (events == UIControlEventTouchUpInside && !TKBypassConfirm &&
+      [self isKindOfClass:UIButton.class] && !TKIsTokifyView(self)) {
+    NSString *label = self.accessibilityLabel ?: @"";
+    NSString *kind = nil;
+    if (TKOn(@"features.confirmLike") &&
+        ([label containsString:@"Like"] || [label containsString:@"like"]))
+      kind = @"Like this video?";
+    else if (TKOn(@"features.confirmFollow") &&
+             ([label containsString:@"Follow"] && ![label containsString:@"Following"]))
+      kind = @"Follow this account?";
+    else if (TKOn(@"privacy.confirmShare") && [label containsString:@"Share"])
+      kind = @"Share this video?";
+    if (kind) {
+      UIWindow *window = TKAppWindow();
+      UIViewController *presenter = window.rootViewController;
+      while (presenter.presentedViewController)
+        presenter = presenter.presentedViewController;
+      if (presenter) {
+        UIControl *control = self;
+        UIAlertController *alert =
+            [UIAlertController alertControllerWithTitle:kind message:nil
+                                         preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                                  style:UIAlertActionStyleCancel
+                                                handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Yes"
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+          TKBypassConfirm = YES;
+          [control sendActionsForControlEvents:UIControlEventTouchUpInside];
+          TKBypassConfirm = NO;
+        }]];
+        [presenter presentViewController:alert animated:YES completion:nil];
+        return;
+      }
+    }
+  }
+  if (events == UIControlEventTouchDown && TKOn(@"animations.buttonBounce") &&
+      [self isKindOfClass:UIButton.class] && !TKIsTokifyView(self) &&
+      !TKOn(@"animations.reduceMotion")) {
+    [UIView animateWithDuration:0.12 animations:^{
+      self.transform = CGAffineTransformMakeScale(0.88, 0.88);
+    } completion:^(BOOL done) {
+      [UIView animateWithDuration:0.35 delay:0
+          usingSpringWithDamping:0.45 initialSpringVelocity:0.6 options:0
+          animations:^{ self.transform = CGAffineTransformIdentity; }
+          completion:nil];
+    }];
+  }
+  [self tk_sendActionsForControlEvents:events];
+}
+@end
+
+// ------------------------------------------------------------- Safari links
+
+@interface UIViewController (TKSafari)
+- (void)tk_presentViewController:(UIViewController *)vc
+                        animated:(BOOL)animated
+                      completion:(void (^)(void))completion;
+- (void)tk_viewDidAppear:(BOOL)animated;
+@end
+@implementation UIViewController (TKSafari)
+- (void)tk_presentViewController:(UIViewController *)vc
+                        animated:(BOOL)animated
+                      completion:(void (^)(void))completion {
+  if (TKOn(@"features.safariLinks") && vc) {
+    NSString *name = NSStringFromClass(vc.class);
+    if ([name isEqualToString:@"SFSafariViewController"] ||
+        [name isEqualToString:@"SparkViewController"]) {
+      NSURL *url = nil;
+      for (NSString *key in @[@"url", @"URL", @"initialURL", @"requestURL"]) {
+        id value = TKSafeKV(vc, key);
+        if ([value isKindOfClass:NSURL.class]) { url = value; break; }
+        if ([value isKindOfClass:NSString.class] && [value hasPrefix:@"http"]) {
+          url = [NSURL URLWithString:value];
+          break;
+        }
+      }
+      if (!url) {
+        id request = TKSafeKV(vc, @"request");
+        id requestURL = TKSafeKV(request, @"URL");
+        if ([requestURL isKindOfClass:NSURL.class]) url = requestURL;
+      }
+      if (url && [url.scheme hasPrefix:@"http"]) {
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        if (completion) completion();
+        return;
+      }
+      // URL not discoverable: fall through and present normally.
+    }
+  }
+  [self tk_presentViewController:vc animated:animated completion:completion];
+}
+- (void)tk_viewDidAppear:(BOOL)animated {
+  [self tk_viewDidAppear:animated];
+  if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
+    static NSTimeInterval lastApply;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    if (now - lastApply > 0.4) {
+      lastApply = now;
+      dispatch_async(dispatch_get_main_queue(), ^{ TKFeaturesApply(); });
+    }
+  }
+}
+@end
+
+// ---------------------------------------------- haptics / motion / promotion
+
+@interface UIImpactFeedbackGenerator (TKHaptics)
+- (void)tk_impactOccurred;
+@end
+@implementation UIImpactFeedbackGenerator (TKHaptics)
+- (void)tk_impactOccurred {
+  if (TKOn(@"animations.haptics")) [self tk_impactOccurred];
+}
+@end
+
+@interface UINotificationFeedbackGenerator (TKHaptics)
+- (void)tk_notificationOccurred:(UINotificationFeedbackType)type;
+@end
+@implementation UINotificationFeedbackGenerator (TKHaptics)
+- (void)tk_notificationOccurred:(UINotificationFeedbackType)type {
+  if (TKOn(@"animations.haptics")) [self tk_notificationOccurred:type];
+}
+@end
+
+@interface UISelectionFeedbackGenerator (TKHaptics)
+- (void)tk_selectionChanged;
+@end
+@implementation UISelectionFeedbackGenerator (TKHaptics)
+- (void)tk_selectionChanged {
+  if (TKOn(@"animations.haptics")) [self tk_selectionChanged];
+}
+@end
+
+@interface UIView (TKMotion)
++ (void)tk_animateWithDuration:(NSTimeInterval)duration
+                    animations:(void (^)(void))animations;
++ (void)tk_animateWithDuration:(NSTimeInterval)duration
+                    animations:(void (^)(void))animations
+                    completion:(void (^)(BOOL))completion;
+@end
+@implementation UIView (TKMotion)
++ (void)tk_animateWithDuration:(NSTimeInterval)duration
+                    animations:(void (^)(void))animations {
+  if (TKOn(@"animations.reduceMotion")) duration *= 0.25;
+  [self tk_animateWithDuration:duration animations:animations];
+}
++ (void)tk_animateWithDuration:(NSTimeInterval)duration
+                    animations:(void (^)(void))animations
+                    completion:(void (^)(BOOL))completion {
+  if (TKOn(@"animations.reduceMotion")) duration *= 0.25;
+  [self tk_animateWithDuration:duration animations:animations completion:completion];
+}
+@end
+
+@interface CADisplayLink (TKPromotion)
++ (CADisplayLink *)tk_displayLinkWithTarget:(id)target selector:(SEL)selector;
+@end
+@implementation CADisplayLink (TKPromotion)
++ (CADisplayLink *)tk_displayLinkWithTarget:(id)target selector:(SEL)selector {
+  CADisplayLink *link = [self tk_displayLinkWithTarget:target selector:selector];
+  if (TKOn(@"fun.promotion") && link) {
+    if (@available(iOS 15.0, *)) {
+      link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    } else {
+      link.preferredFramesPerSecond = 120;
+    }
+  }
+  return link;
+}
+@end
+
+// ------------------------------------------------------------ creator tools
+// Preset hashtag sets / caption templates on the keyboard accessory bar
+// of caption editors. Counts come from the picker; content is editable
+// after insertion, like any typed text.
+
+static NSArray<NSString *> *TKHashtagSets(void) {
+  return @[@"#fyp #foryou #viral", @"#tokify #edit #fyp", @"#daily #vlog #fyp",
+           @"#dance #trend #fyp", @"#funny #comedy #fyp", @"#food #recipe #fyp",
+           @"#gaming #clips #fyp", @"#music #song #fyp"];
+}
+static NSArray<NSString *> *TKCaptionTemplates(void) {
+  return @[@"POV: ", @"Day in my life: ", @"Wait for it... ",
+           @"Rating this out of 10: ", @"Story time: ", @"Part 1: "];
+}
+
+@interface TKCreatorTarget : NSObject
+@property (nonatomic, weak) UIView *editor;
+@end
+@implementation TKCreatorTarget
+- (void)insert:(UIButton *)sender {
+  NSString *text = sender.accessibilityLabel;
+  if (!text) return;
+  UIView *editor = self.editor;
+  if ([editor isKindOfClass:UITextView.class]) {
+    UITextView *textView = (UITextView *)editor;
+    NSRange range = textView.selectedRange;
+    NSString *current = textView.text ?: @"";
+    if (range.location > current.length) range = NSMakeRange(current.length, 0);
+    textView.text = [current stringByReplacingCharactersInRange:range
+        withString:[text stringByAppendingString:@" "]];
+    textView.selectedRange = NSMakeRange(range.location + text.length + 1, 0);
+  } else if ([editor isKindOfClass:UITextField.class]) {
+    UITextField *field = (UITextField *)editor;
+    field.text = [(field.text ?: @"") stringByAppendingString:
+        [@" " stringByAppendingString:text]];
+  }
+}
+@end
+
+static void TKAttachCreatorBar(UIView *editor) {
+  NSString *hashtagChoice = TKPick(@"creator.hashtagSets");
+  NSString *templateChoice = TKPick(@"creator.captionTemplates");
+  NSInteger hashtagCount = [hashtagChoice integerValue];
+  NSInteger templateCount = [templateChoice integerValue];
+  if ([hashtagChoice isEqualToString:@"Unlimited"]) hashtagCount = 8;
+  if (hashtagCount <= 0 && templateCount <= 0) return;
+  if (![editor respondsToSelector:@selector(setInputAccessoryView:)]) return;
+  static TKCreatorTarget *target;
+  target = [TKCreatorTarget new];
+  target.editor = editor;
+  UIScrollView *bar = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 390, 46)];
+  bar.backgroundColor = [TKSettings colorFromHex:@"#101613"];
+  bar.showsHorizontalScrollIndicator = NO;
+  CGFloat x = 8;
+  NSMutableArray<NSString *> *items = [NSMutableArray array];
+  for (NSInteger i = 0; i < MIN(hashtagCount, (NSInteger)TKHashtagSets().count); i++)
+    [items addObject:TKHashtagSets()[i]];
+  for (NSInteger i = 0; i < MIN(templateCount, (NSInteger)TKCaptionTemplates().count); i++)
+    [items addObject:TKCaptionTemplates()[i]];
+  for (NSString *item in items) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    [button setTitle:item forState:UIControlStateNormal];
+    [button setTitleColor:TKSettings.shared.accentColor forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    button.layer.cornerRadius = 14;
+    button.accessibilityLabel = item;
+    [button sizeToFit];
+    CGRect frame = button.frame;
+    frame.origin = CGPointMake(x, 8);
+    frame.size.width += 24;
+    frame.size.height = 30;
+    button.frame = frame;
+    x += frame.size.width + 8;
+    [button addTarget:target action:@selector(insert:)
+        forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:button];
+  }
+  bar.contentSize = CGSizeMake(x, 46);
+  [(id)editor setInputAccessoryView:bar];
+}
+
+@interface UITextView (TKCreator)
+- (BOOL)tk_becomeFirstResponder;
+@end
+@implementation UITextView (TKCreator)
+- (BOOL)tk_becomeFirstResponder {
+  if (!TKIsTokifyView(self)) TKAttachCreatorBar(self);
+  return [self tk_becomeFirstResponder];
+}
+@end
+
+@interface UITextField (TKCreator)
+- (BOOL)tk_becomeFirstResponder;
+@end
+@implementation UITextField (TKCreator)
+- (BOOL)tk_becomeFirstResponder {
+  if (!TKIsTokifyView(self)) TKAttachCreatorBar(self);
+  return [self tk_becomeFirstResponder];
+}
+@end
+
+// ------------------------------------------------------------- scan helpers
+
+static const void *TKOrigAlphaKey = &TKOrigAlphaKey;
+static const void *TKOrigColorKey = &TKOrigColorKey;
+static const void *TKOrigRadiusKey = &TKOrigRadiusKey;
+static const void *TKOrigBorderKey = &TKOrigBorderKey;
+static const void *TKGestureKey = &TKGestureKey;
+
+static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
+  if (!view) return;
+  NSNumber *orig = objc_getAssociatedObject(view, TKOrigAlphaKey);
+  if (hidden) {
+    if (!orig) {
+      objc_setAssociatedObject(view, TKOrigAlphaKey, @(view.alpha),
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      view.alpha = 0;
+      view.userInteractionEnabled = NO;
+    }
+  } else if (orig) {
+    view.alpha = orig.doubleValue;
+    view.userInteractionEnabled = YES;
+    objc_setAssociatedObject(view, TKOrigAlphaKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+
+static void TKWalk(UIView *view, int depth, void (^visit)(UIView *)) {
+  if (!view || depth > 16) return;
+  visit(view);
+  for (UIView *sub in view.subviews) TKWalk(sub, depth + 1, visit);
+}
+
+static BOOL TKClassContains(UIView *view, NSArray<NSString *> *fragments) {
+  NSString *name = NSStringFromClass(view.class);
+  for (NSString *fragment in fragments)
+    if ([name containsString:fragment]) return YES;
+  return NO;
+}
+
+// Long-press targets: copy caption, save avatar.
+@interface TKLongPressTarget : NSObject
+@end
+@implementation TKLongPressTarget
+- (void)copyLabel:(UILongPressGestureRecognizer *)gesture {
+  if (gesture.state != UIGestureRecognizerStateBegan) return;
+  if (!TKOn(@"features.copyDesc")) return;
+  UILabel *label = (UILabel *)gesture.view;
+  if (![label isKindOfClass:UILabel.class] || !label.text.length) return;
+  UIPasteboard.generalPasteboard.string = label.text;
+  TKToast(@"Description copied");
+}
+- (void)saveAvatar:(UILongPressGestureRecognizer *)gesture {
+  if (gesture.state != UIGestureRecognizerStateBegan) return;
+  if (!TKOn(@"avatar.savePfp")) return;
+  UIImageView *imageView = (UIImageView *)gesture.view;
+  if (![imageView isKindOfClass:UIImageView.class] || !imageView.image) return;
+  // Only where the host app already declares photo-add permission;
+  // requesting without the usage string would crash TikTok.
+  if (![NSBundle.mainBundle objectForInfoDictionaryKey:
+          @"NSPhotoLibraryAddUsageDescription"]) return;
+  UIImage *image = imageView.image;
+  [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly
+      handler:^(PHAuthorizationStatus status) {
+    if (status != PHAuthorizationStatusAuthorized &&
+        status != PHAuthorizationStatusLimited) return;
+    [PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
+      [PHAssetCreationRequest creationRequestForAssetFromImage:image];
+    } completionHandler:^(BOOL success, NSError *error) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        TKToast(success ? @"Profile picture saved" : @"Could not save picture");
+      });
+    }];
+  }];
+}
+@end
+
+static TKLongPressTarget *TKSharedLongPress(void) {
+  static TKLongPressTarget *target;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ target = [TKLongPressTarget new]; });
+  return target;
+}
+
+static void TKEnsureLongPress(UIView *view, SEL action) {
+  if (objc_getAssociatedObject(view, TKGestureKey)) return;
+  objc_setAssociatedObject(view, TKGestureKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  view.userInteractionEnabled = YES;
+  UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc]
+      initWithTarget:TKSharedLongPress() action:action];
+  press.minimumPressDuration = 0.5;
+  [view addGestureRecognizer:press];
+}
+
+// ---------------------------------------------------------------- tab bar
+
+static __weak UITabBarController *TKTabController;
+static UIViewController *TKRemovedShopVC;
+static UITabBarItem *TKRemovedShopItem;
+static NSInteger TKRemovedShopIndex = -1;
+static BOOL TKDefaultTabApplied;
+
+static UITabBarController *TKFindTabController(UIViewController *vc) {
+  if ([vc isKindOfClass:UITabBarController.class]) return (UITabBarController *)vc;
+  for (UIViewController *child in vc.childViewControllers) {
+    UITabBarController *found = TKFindTabController(child);
+    if (found) return found;
+  }
+  if (vc.presentedViewController) return TKFindTabController(vc.presentedViewController);
+  return nil;
+}
+
+static void TKApplyTabBar(void) {
+  UIWindow *window = TKAppWindow();
+  if (!window) return;
+  UITabBarController *tabs = TKFindTabController(window.rootViewController);
+  if (!tabs) return;
+  TKTabController = tabs;
+  BOOL hideShop = TKOn(@"feed.hideShop");
+  if (hideShop && !TKRemovedShopVC) {
+    NSArray<UIViewController *> *vcs = tabs.viewControllers;
+    for (NSUInteger i = 0; i < vcs.count; i++) {
+      NSString *title = vcs[i].tabBarItem.title ?: @"";
+      NSString *label = vcs[i].tabBarItem.accessibilityLabel ?: @"";
+      NSString *className = NSStringFromClass(vcs[i].class);
+      if ([title containsString:@"Shop"] || [label containsString:@"Shop"] ||
+          [className containsString:@"Commerce"] || [className containsString:@"Shop"]) {
+        if (tabs.selectedIndex == (NSInteger)i) break; // never yank the visible tab
+        TKRemovedShopVC = vcs[i];
+        TKRemovedShopItem = vcs[i].tabBarItem;
+        TKRemovedShopIndex = (NSInteger)i;
+        NSMutableArray *kept = [vcs mutableCopy];
+        [kept removeObjectAtIndex:i];
+        tabs.viewControllers = kept;
+        break;
+      }
+    }
+  } else if (!hideShop && TKRemovedShopVC) {
+    NSMutableArray *vcs = [tabs.viewControllers mutableCopy];
+    NSInteger index = MIN(TKRemovedShopIndex, (NSInteger)vcs.count);
+    [vcs insertObject:TKRemovedShopVC atIndex:MAX(0, index)];
+    tabs.viewControllers = vcs;
+    TKRemovedShopVC = nil;
+    TKRemovedShopItem = nil;
+    TKRemovedShopIndex = -1;
+  }
+  static BOOL tabBarTintedByTokify;
+  if (TKOn(@"appearance.bgAccent")) {
+    tabs.tabBar.backgroundColor =
+        [TKSettings.shared.accentColor colorWithAlphaComponent:0.25];
+    tabBarTintedByTokify = YES;
+  } else if (tabBarTintedByTokify) {
+    tabs.tabBar.backgroundColor = nil;
+    tabBarTintedByTokify = NO;
+  }
+  if (!TKDefaultTabApplied && tabs.viewControllers.count > 1) {
+    TKDefaultTabApplied = YES;
+    NSString *choice = TKPick(@"features.defaultTab");
+    if ([choice isEqualToString:@"Profile"]) {
+      tabs.selectedIndex = tabs.viewControllers.count - 1;
+    } else {
+      tabs.selectedIndex = 0; // Following and For You both live on Home
+      if ([choice isEqualToString:@"Following"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+          TKWalk(TKAppWindow(), 0, ^(UIView *view) {
+            if ([view isKindOfClass:UIButton.class] &&
+                [((UIButton *)view).accessibilityLabel isEqualToString:@"Following"] &&
+                view.frame.origin.y < 200)
+              [(UIButton *)view sendActionsForControlEvents:UIControlEventTouchUpInside];
+          });
+        });
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------ avatar styling
+
+static void TKStyleAvatar(UIImageView *imageView) {
+  NSString *shape = TKPick(@"avatar.shape");
+  BOOL outline = TKOn(@"avatar.outline");
+  BOOL ring = TKOn(@"avatar.ringColour");
+  CALayer *layer = imageView.layer;
+  if (!objc_getAssociatedObject(imageView, TKOrigRadiusKey)) {
+    objc_setAssociatedObject(imageView, TKOrigRadiusKey, @(layer.cornerRadius),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(imageView, TKOrigBorderKey,
+        @[@(layer.borderWidth), layer.borderColor ? (__bridge id)layer.borderColor : NSNull.null],
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  CGFloat side = MIN(imageView.bounds.size.width, imageView.bounds.size.height);
+  if (side < 20 || side > 160) return;
+  imageView.clipsToBounds = YES;
+  if ([shape isEqualToString:@"Squircle"]) layer.cornerRadius = side * 0.32;
+  else if ([shape isEqualToString:@"Rounded square"]) layer.cornerRadius = side * 0.18;
+  else if ([shape isEqualToString:@"Hexagon"]) {
+    layer.cornerRadius = 0;
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    for (int i = 0; i < 6; i++) {
+      double angle = M_PI / 3 * i - M_PI / 2;
+      CGPoint point = CGPointMake(imageView.bounds.size.width / 2 + cos(angle) * side / 2,
+                                  imageView.bounds.size.height / 2 + sin(angle) * side / 2);
+      if (i == 0) [path moveToPoint:point]; else [path addLineToPoint:point];
+    }
+    [path closePath];
+    mask.path = path.CGPath;
+    layer.mask = mask;
+  } else {
+    layer.cornerRadius = side / 2; // Circle
+    layer.mask = nil;
+  }
+  if (![shape isEqualToString:@"Hexagon"]) layer.mask = nil;
+  if (ring) {
+    layer.borderWidth = 2.5;
+    layer.borderColor = TKSettings.shared.accentColor.CGColor;
+  } else if (outline) {
+    layer.borderWidth = 1.5;
+    layer.borderColor = [UIColor colorWithWhite:1 alpha:0.85].CGColor;
+  } else {
+    NSArray *orig = objc_getAssociatedObject(imageView, TKOrigBorderKey);
+    layer.borderWidth = [orig[0] doubleValue];
+    layer.borderColor = orig[1] == NSNull.null ? nil : (__bridge CGColorRef)orig[1];
+  }
+  if (TKOn(@"avatar.savePfp")) TKEnsureLongPress(imageView, @selector(saveAvatar:));
+}
+
+// ------------------------------------------------------------------- apply
+
+static BOOL TKCleanSessionOn;
+
+void TKFeaturesApply(void) {
+  UIWindow *window = TKAppWindow();
+  if (!window) return;
+  TKApplyTabBar();
+
+  BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn;
+  BOOL hideCaption = TKOn(@"hide.hideCaption") || TKCleanSessionOn;
+  BOOL hideTabs = TKOn(@"hide.hideTabs") || TKCleanSessionOn;
+  BOOL hideLive = TKOn(@"feed.hideLive");
+  BOOL hideSuggested = TKOn(@"feed.hideSuggested");
+  BOOL streamer = TKOn(@"privacy.streamer");
+  BOOL highContrast = TKOn(@"accessibility.highContrast");
+  BOOL translucent = TKOn(@"feed.translucentComments");
+  CGFloat railOpacity = [TKPick(@"appearance.buttonOpacity") floatValue] / 100.0;
+  if (railOpacity <= 0) railOpacity = 1;
+  BOOL coloursAccent = TKOn(@"appearance.coloursAccent");
+  NSString *nameColour = TKPick(@"myname.nameColour");
+  BOOL gradientName = TKOn(@"myname.gradientName");
+  BOOL nameBadge = TKOn(@"myname.nameBadge");
+  CGFloat windowHeight = window.bounds.size.height;
+
+  TKWalk(window, 0, ^(UIView *view) {
+    if (TKIsTokifyView(view)) return;
+    // Right rail (like / comment / share stack)
+    if (TKClassContains(view, @[@"RightInteraction", @"FeedRightStack"])) {
+      TKSetHiddenByTokify(view, hideRail);
+      if (!hideRail && railOpacity < 1) view.alpha = railOpacity;
+      else if (!hideRail && objc_getAssociatedObject(view, TKOrigAlphaKey) == nil)
+        view.alpha = 1;
+      return;
+    }
+    // Caption / bottom bar (username, description, music)
+    if (TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar"])) {
+      TKSetHiddenByTokify(view, hideCaption);
+      // Username label: first label in the bar.
+      __block UILabel *username = nil;
+      TKWalk(view, 0, ^(UIView *sub) {
+        if (!username && [sub isKindOfClass:UILabel.class] &&
+            ((UILabel *)sub).text.length > 1)
+          username = (UILabel *)sub;
+        if ([sub isKindOfClass:UILabel.class] && TKOn(@"features.copyDesc") &&
+            ((UILabel *)sub).text.length > 12)
+          TKEnsureLongPress(sub, @selector(copyLabel:));
+      });
+      if (username) {
+        TKSetHiddenByTokify(username, streamer);
+        if (!streamer) {
+          if (!objc_getAssociatedObject(username, TKOrigColorKey) &&
+              username.textColor)
+            objc_setAssociatedObject(username, TKOrigColorKey, username.textColor,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          if (gradientName || ![nameColour isEqualToString:@"White"]) {
+            UIColor *colour = TKSettings.shared.accentColor;
+            if ([nameColour isEqualToString:@"Pink"])
+              colour = [TKSettings colorFromHex:@"#ff5c8a"];
+            else if ([nameColour isEqualToString:@"Cyan"])
+              colour = [TKSettings colorFromHex:@"#25f4ee"];
+            else if ([nameColour isEqualToString:@"Gold"])
+              colour = [TKSettings colorFromHex:@"#ffc24b"];
+            username.textColor = colour;
+          } else {
+            UIColor *orig = objc_getAssociatedObject(username, TKOrigColorKey);
+            if (orig) username.textColor = orig;
+          }
+          NSString *text = username.text;
+          BOOL hasBadge = [text hasSuffix:@" \u2713"];
+          if (nameBadge && !hasBadge && text.length)
+            username.text = [text stringByAppendingString:@" \u2713"];
+          else if (!nameBadge && hasBadge)
+            username.text = [text substringToIndex:text.length - 2];
+        }
+      }
+      return;
+    }
+    // Top Following / For You tabs
+    if (TKClassContains(view, @[@"FeedTabControl", @"FeedTopTab", @"HomeTabBar"])) {
+      TKSetHiddenByTokify(view, hideTabs);
+      return;
+    }
+    // LIVE entry in the top bar area only (not live badges on videos)
+    if (hideLive && [view isKindOfClass:UIButton.class]) {
+      CGRect frame = [view convertRect:view.bounds toView:window];
+      NSString *label = view.accessibilityLabel ?: @"";
+      if (frame.origin.y < 140 && [label isEqualToString:@"LIVE"])
+        TKSetHiddenByTokify(view, YES);
+    }
+    // Suggested-account cards
+    if (TKClassContains(view, @[@"SuggestUser", @"SuggestedAccount",
+                                @"RecommendUserCard"]))
+      TKSetHiddenByTokify(view, hideSuggested);
+    // Translucent comment sheet
+    if (TKClassContains(view, @[@"CommentSheet", @"CommentPanel",
+                                @"CommentContainer"])) {
+      if (translucent) {
+        if (!objc_getAssociatedObject(view, TKOrigColorKey) && view.backgroundColor)
+          objc_setAssociatedObject(view, TKOrigColorKey, view.backgroundColor,
+                                   OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        view.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.82];
+      } else {
+        UIColor *orig = objc_getAssociatedObject(view, TKOrigColorKey);
+        if (orig) view.backgroundColor = orig;
+      }
+    }
+    // Rail buttons in accent
+    if (coloursAccent && TKClassContains(view, @[@"FeedVideoButton"]))
+      view.tintColor = TKSettings.shared.accentColor;
+    // Avatars
+    if ([view isKindOfClass:UIImageView.class] &&
+        TKClassContains(view, @[@"Avatar", @"UserIcon"]))
+      TKStyleAvatar((UIImageView *)view);
+    // Pull-to-refresh
+    if ([view isKindOfClass:UIScrollView.class] && TKOn(@"features.noPullRefresh")) {
+      UIScrollView *scroll = (UIScrollView *)view;
+      if (scroll.refreshControl) {
+        objc_setAssociatedObject(scroll, TKOrigColorKey, scroll.refreshControl,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        scroll.refreshControl = nil;
+      }
+    }
+    // High contrast text over video (lower half of the screen)
+    if (highContrast && [view isKindOfClass:UILabel.class]) {
+      CGRect frame = [view convertRect:view.bounds toView:window];
+      if (frame.origin.y > windowHeight * 0.45) {
+        UILabel *label = (UILabel *)view;
+        label.textColor = UIColor.whiteColor;
+        label.shadowColor = [UIColor colorWithWhite:0 alpha:0.8];
+        label.shadowOffset = CGSizeMake(0, 1);
+      }
+    }
+  });
+  TKUpdateProgress();
+}
+
+// ----------------------------------------------------------------- gestures
+// Attached to the app window, simultaneous with TikTok's own gestures and
+// never cancelling touches, so native behaviour keeps working underneath.
+
+@interface TKGestureTarget : NSObject <UIGestureRecognizerDelegate>
+@end
+@implementation TKGestureTarget
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+  return YES;
+}
+- (void)holdSpeed:(UILongPressGestureRecognizer *)gesture {
+  if (!TKOn(@"playback.holdSpeed")) return;
+  AVPlayer *player = TKCurrentPlayer;
+  if (!player) return;
+  if (gesture.state == UIGestureRecognizerStateBegan) {
+    TKHoldSpeedActive = YES;
+    if (player.rate > 0) player.rate = 2.0f;
+    TKToast(@"2x");
+  } else if (gesture.state == UIGestureRecognizerStateEnded ||
+             gesture.state == UIGestureRecognizerStateCancelled) {
+    TKHoldSpeedActive = NO;
+    if (player.rate > 0) player.rate = TKDesiredRate();
+  }
+}
+- (void)doubleTap:(UITapGestureRecognizer *)gesture {
+  UIWindow *window = TKAppWindow();
+  if (!window) return;
+  CGPoint point = [gesture locationInView:window];
+  CGFloat width = window.bounds.size.width;
+  AVPlayer *player = TKCurrentPlayer;
+  if (TKOn(@"playback.seekGestures") && player.currentItem &&
+      (point.x < width * 0.35 || point.x > width * 0.65)) {
+    double delta = point.x < width * 0.35 ? -10 : 10;
+    double now = CMTimeGetSeconds(player.currentItem.currentTime);
+    double duration = CMTimeGetSeconds(player.currentItem.duration);
+    double target = MAX(0, isfinite(duration) ? MIN(duration - 0.2, now + delta)
+                                              : now + delta);
+    [player seekToTime:CMTimeMakeWithSeconds(target, NSEC_PER_SEC)
+       toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+    TKToast(delta < 0 ? @"-10s" : @"+10s");
+    return;
+  }
+  NSString *animation = TKPick(@"fun.likeAnim");
+  if ([animation isEqualToString:@"Classic"] || TKOn(@"animations.reduceMotion"))
+    return;
+  NSString *symbol = @"heart.fill";
+  if ([animation isEqualToString:@"Stars"]) symbol = @"star.fill";
+  else if ([animation isEqualToString:@"Cookie"]) symbol = @"circle.hexagongrid.fill";
+  UIImageView *burst = [[UIImageView alloc]
+      initWithImage:[UIImage systemImageNamed:symbol]];
+  burst.tintColor = TKSettings.shared.accentColor;
+  burst.frame = CGRectMake(point.x - 45, point.y - 45, 90, 90);
+  burst.contentMode = UIViewContentModeScaleAspectFit;
+  burst.transform = CGAffineTransformMakeScale(0.4, 0.4);
+  [window addSubview:burst];
+  [UIView animateWithDuration:0.35 delay:0
+      usingSpringWithDamping:0.5 initialSpringVelocity:0.8 options:0
+      animations:^{ burst.transform = CGAffineTransformIdentity; }
+      completion:^(BOOL done) {
+        [UIView animateWithDuration:0.4 delay:0.25 options:0 animations:^{
+          burst.alpha = 0;
+          burst.transform = CGAffineTransformMakeTranslation(0, -60);
+        } completion:^(BOOL done2) { [burst removeFromSuperview]; }];
+      }];
+}
+- (void)volumePan:(UIPanGestureRecognizer *)gesture {
+  if (!TKOn(@"playback.volumeGesture")) return;
+  UIWindow *window = TKAppWindow();
+  if (!window) return;
+  CGPoint point = [gesture locationInView:window];
+  if (point.x < window.bounds.size.width * 0.85 &&
+      gesture.state == UIGestureRecognizerStateBegan) return;
+  static MPVolumeView *volumeView;
+  static UISlider *volumeSlider;
+  if (!volumeView) {
+    volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-100, -100, 10, 10)];
+    for (UIView *sub in volumeView.subviews)
+      if ([sub isKindOfClass:UISlider.class]) volumeSlider = (UISlider *)sub;
+    [window addSubview:volumeView];
+  }
+  if (!volumeSlider) return;
+  CGPoint move = [gesture translationInView:window];
+  volumeSlider.value = MAX(0, MIN(1, volumeSlider.value - move.y / 300.0));
+  [gesture setTranslation:CGPointZero inView:window];
+}
+- (void)cleanMode:(UILongPressGestureRecognizer *)gesture {
+  if (gesture.state != UIGestureRecognizerStateBegan) return;
+  if (!TKOn(@"hide.cleanMode")) return;
+  TKCleanSessionOn = !TKCleanSessionOn;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.cleanMode" object:@(TKCleanSessionOn)];
+  TKToast(TKCleanSessionOn ? @"Clean mode on" : @"Clean mode off");
+  TKFeaturesApply();
+}
+@end
+
+static void TKInstallGestures(void) {
+  UIWindow *window = TKAppWindow();
+  if (!window || objc_getAssociatedObject(window, TKGestureKey)) return;
+  objc_setAssociatedObject(window, TKGestureKey, @YES,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  static TKGestureTarget *target;
+  target = [TKGestureTarget new];
+  UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc]
+      initWithTarget:target action:@selector(holdSpeed:)];
+  hold.minimumPressDuration = 0.45;
+  hold.cancelsTouchesInView = NO;
+  hold.delegate = target;
+  [window addGestureRecognizer:hold];
+  UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc]
+      initWithTarget:target action:@selector(doubleTap:)];
+  doubleTap.numberOfTapsRequired = 2;
+  doubleTap.cancelsTouchesInView = NO;
+  doubleTap.delegate = target;
+  [window addGestureRecognizer:doubleTap];
+  UIPanGestureRecognizer *volume = [[UIPanGestureRecognizer alloc]
+      initWithTarget:target action:@selector(volumePan:)];
+  volume.cancelsTouchesInView = NO;
+  volume.delegate = target;
+  [window addGestureRecognizer:volume];
+  UILongPressGestureRecognizer *clean = [[UILongPressGestureRecognizer alloc]
+      initWithTarget:target action:@selector(cleanMode:)];
+  clean.numberOfTouchesRequired = 2;
+  clean.minimumPressDuration = 0.5;
+  clean.cancelsTouchesInView = NO;
+  clean.delegate = target;
+  [window addGestureRecognizer:clean];
+}
+
+// ------------------------------------------------------------------ install
+
+void TKFeaturesInstall(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    TKExactCounts = [NSMutableDictionary dictionary];
+    TKAmbiguousCounts = [NSMutableSet set];
+
+    TKSwizzle(AVPlayer.class, @selector(play), @selector(tk_play), NO);
+    TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
+    TKSwizzle(UILabel.class, @selector(setText:), @selector(tk_setText:), NO);
+    TKSwizzle(UILabel.class, @selector(setFont:), @selector(tk_setFont:), NO);
+    TKSwizzle(UIControl.class, @selector(sendActionsForControlEvents:),
+              @selector(tk_sendActionsForControlEvents:), NO);
+    TKSwizzle(UIViewController.class,
+              @selector(presentViewController:animated:completion:),
+              @selector(tk_presentViewController:animated:completion:), NO);
+    TKSwizzle(UIViewController.class, @selector(viewDidAppear:),
+              @selector(tk_viewDidAppear:), NO);
+    TKSwizzle(UIImpactFeedbackGenerator.class, @selector(impactOccurred),
+              @selector(tk_impactOccurred), NO);
+    TKSwizzle(UINotificationFeedbackGenerator.class,
+              @selector(notificationOccurred:),
+              @selector(tk_notificationOccurred:), NO);
+    TKSwizzle(UISelectionFeedbackGenerator.class, @selector(selectionChanged),
+              @selector(tk_selectionChanged), NO);
+    TKSwizzle(UIView.class, @selector(animateWithDuration:animations:),
+              @selector(tk_animateWithDuration:animations:), YES);
+    TKSwizzle(UIView.class, @selector(animateWithDuration:animations:completion:),
+              @selector(tk_animateWithDuration:animations:completion:), YES);
+    TKSwizzle(CADisplayLink.class, @selector(displayLinkWithTarget:selector:),
+              @selector(tk_displayLinkWithTarget:selector:), YES);
+    TKSwizzle(UITextView.class, @selector(becomeFirstResponder),
+              @selector(tk_becomeFirstResponder), NO);
+    TKSwizzle(UITextField.class, @selector(becomeFirstResponder),
+              @selector(tk_becomeFirstResponder), NO);
+
+    // Feed response models, only where the class exists in this build.
+    for (NSString *name in @[@"AWEAwemeResponseModel",
+                             @"TTKFeedBaseResponseModel",
+                             @"TTKFeedDataResponseResult",
+                             @"AWEFeedResponseModel"]) {
+      Class cls = NSClassFromString(name);
+      if (cls && [cls instancesRespondToSelector:@selector(setAwemeList:)])
+        TKSwizzle(cls, @selector(setAwemeList:), @selector(tk_setAwemeList:), NO);
+    }
+
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKVideoEnded(note.object);
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"tokify.settingsChanged"
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      AVPlayer *player = TKCurrentPlayer;
+      if (player && player.rate > 0) player.rate = TKDesiredRate();
+      TKFeaturesApply();
+    }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidBecomeActiveNotification
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+      TKInstallGestures();
+      TKFeaturesApply();
+    }];
+  });
+}
