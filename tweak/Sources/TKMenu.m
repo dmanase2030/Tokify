@@ -5,15 +5,15 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <CoreImage/CoreImage.h>
 
-// Colours from the mockup.
-static UIColor *TKBG(void)      { return [TKSettings colorFromHex:@"#090c0a"]; }
-static UIColor *TKCard(void)    { return [TKSettings colorFromHex:@"#161b17"]; }
-static UIColor *TKCard2(void)   { return [TKSettings colorFromHex:@"#1b211c"]; }
+// Colours from the active theme pack (Mint = the original mockup palette).
+static UIColor *TKBG(void)      { return [TKSettings.shared themeColor:@"bg"]; }
+static UIColor *TKCard(void)    { return [TKSettings.shared themeColor:@"card"]; }
+static UIColor *TKCard2(void)   { return [TKSettings.shared themeColor:@"card2"]; }
 static UIColor *TKLine(void)    { return [UIColor colorWithWhite:1 alpha:0.07]; }
-static UIColor *TKText(void)    { return [TKSettings colorFromHex:@"#f2f5f2"]; }
-static UIColor *TKMuted(void)   { return [TKSettings colorFromHex:@"#9dab9f"]; }
-static UIColor *TKFaint(void)   { return [TKSettings colorFromHex:@"#748174"]; }
-static UIColor *TKInk(void)     { return [TKSettings colorFromHex:@"#0d1a10"]; }
+static UIColor *TKText(void)    { return [TKSettings.shared themeColor:@"text"]; }
+static UIColor *TKMuted(void)   { return [TKSettings.shared themeColor:@"muted"]; }
+static UIColor *TKFaint(void)   { return [TKSettings.shared themeColor:@"faint"]; }
+static UIColor *TKInk(void)     { return [TKSettings.shared themeColor:@"ink"]; }
 static UIColor *TKAccent(void)  { return TKSettings.shared.accentColor; }
 
 static UIFont *TKFont(CGFloat size, UIFontWeight weight) {
@@ -487,7 +487,7 @@ static UIView *TKLogoTile(CGFloat size) {
 @implementation TKSheetViewController
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.view.backgroundColor = [TKSettings colorFromHex:@"#171c18"];
+  self.view.backgroundColor = TKCard();
   self.modalPresentationStyle = UIModalPresentationPageSheet;
   if (@available(iOS 15.0, *)) {
     self.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent,
@@ -1356,7 +1356,10 @@ static UIView *TKLogoTile(CGFloat size) {
 - (void)pickerChosen:(UIButton *)sender {
   NSString *key = sender.accessibilityValue;
   NSString *value = sender.accessibilityIdentifier;
-  [TKSettings.shared setString:value forKey:key];
+  if ([key isEqualToString:@"appearance.themePack"])
+    [TKSettings.shared applyThemePack:value];
+  else
+    [TKSettings.shared setString:value forKey:key];
   NSDictionary *row = [self findRow:key section:nil];
   [self dismissViewControllerAnimated:YES completion:^{
     [self rebuild];
@@ -1481,6 +1484,17 @@ static UIView *TKLogoTile(CGFloat size) {
     [keep addTarget:self action:@selector(dismissSheet)
         forControlEvents:UIControlEventTouchUpInside];
     [self presentViewController:sheet animated:YES completion:nil];
+  } else if ([key isEqualToString:@"appearance.customAccent"]) {
+    [self customAccentSheet];
+  } else if ([key isEqualToString:@"feed.blockedCreators"]) {
+    [self textEditorSheet:@"Creator blocklist"
+        subtitle:@"One username per line, or comma separated. Their videos "
+                 "never show in your feed. Empty list blocks nobody."
+        defaultsKey:@"tokify.blockedCreators"
+        placeholder:@"someuser, anotheruser"];
+  } else if ([key isEqualToString:@"playback.clearSpeedMemory"]) {
+    [TKSettings.shared clearSpeedMemory];
+    [self toast:@"Speed memory cleared"];
   } else if ([key isEqualToString:@"about.whatsNew"] || [key isEqualToString:@"about.replaySetup"]) {
     [TKMenuViewController presentWhatsNewFrom:self];
   } else if ([key isEqualToString:@"about.version"]) {
@@ -1652,6 +1666,124 @@ static UIView *TKLogoTile(CGFloat size) {
 // Free-text editor sheet (keyword list, draft notes). Persists straight to
 // NSUserDefaults under the given tokify.* key and notifies the feature
 // layer through the usual settings-changed notification.
+// Custom accent: hex entry with live swatch + recents. Invalid hex is
+// rejected inline; nothing is applied until it parses as #RRGGBB.
+- (void)customAccentSheet {
+  TKSheetViewController *sheet = [TKSheetViewController new];
+  [sheet loadViewIfNeeded];
+  [sheet addTitle:@"Custom accent"
+      subtitle:@"Any hex colour. It overrides the theme pack accent "
+               "until you reapply a pack."];
+  UITextField *field = [UITextField new];
+  field.text = TKSettings.shared.accentHex;
+  field.placeholder = @"#ff6fb5";
+  field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+  field.autocorrectionType = UITextAutocorrectionTypeNo;
+  field.keyboardType = UIKeyboardTypeASCIICapable;
+  field.textColor = TKText();
+  field.font = [UIFont monospacedSystemFontOfSize:17 weight:UIFontWeightBold];
+  field.backgroundColor = TKBG();
+  field.layer.cornerRadius = 16;
+  field.layer.borderWidth = 1;
+  field.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.11].CGColor;
+  field.accessibilityIdentifier = @"tkHexField";
+  [field.heightAnchor constraintEqualToConstant:54].active = YES;
+  UIView *swatch = [UIView new];
+  swatch.backgroundColor = TKAccent();
+  swatch.layer.cornerRadius = 16;
+  swatch.accessibilityIdentifier = @"tkHexSwatch";
+  [swatch.widthAnchor constraintEqualToConstant:64].active = YES;
+  [field addTarget:self action:@selector(hexFieldChanged:)
+      forControlEvents:UIControlEventEditingChanged];
+  UIStackView *entry = [[UIStackView alloc]
+      initWithArrangedSubviews:@[field, swatch]];
+  entry.spacing = 10;
+  [sheet.stack addArrangedSubview:entry];
+  UILabel *error = TKLabel(@"", 12.5, UIFontWeightSemibold,
+                           [TKSettings colorFromHex:@"#ff8a7a"]);
+  error.accessibilityIdentifier = @"tkHexError";
+  [sheet.stack addArrangedSubview:error];
+  NSArray<NSString *> *recents = TKSettings.shared.accentRecents;
+  if (recents.count) {
+    [sheet.stack addArrangedSubview:
+        TKLabel(@"RECENT", 11.5, UIFontWeightBold, TKFaint())];
+    NSMutableArray *dots = [NSMutableArray array];
+    for (NSString *hex in recents) {
+      UIButton *dot = [UIButton buttonWithType:UIButtonTypeCustom];
+      dot.backgroundColor = [TKSettings colorFromHex:hex];
+      dot.layer.cornerRadius = 19;
+      dot.accessibilityIdentifier = hex;
+      dot.accessibilityLabel = [hex stringByAppendingString:@" accent"];
+      [dot.widthAnchor constraintEqualToConstant:38].active = YES;
+      [dot.heightAnchor constraintEqualToConstant:38].active = YES;
+      [dot addTarget:self action:@selector(recentAccentTapped:)
+          forControlEvents:UIControlEventTouchUpInside];
+      [dots addObject:dot];
+    }
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:dots];
+    row.spacing = 8;
+    [sheet.stack addArrangedSubview:row];
+  }
+  UIButton *apply = [sheet bigButton:@"Apply accent" style:0];
+  [apply addTarget:self action:@selector(customAccentApplied:)
+      forControlEvents:UIControlEventTouchUpInside];
+  UIButton *cancel = [sheet bigButton:@"Cancel" style:1];
+  [cancel addTarget:self action:@selector(dismissSheet)
+      forControlEvents:UIControlEventTouchUpInside];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (UIView *)findInPresented:(NSString *)identifier {
+  __block UIView *found = nil;
+  __block void (^walk)(UIView *) = ^(UIView *view) {
+    if (found) return;
+    if ([view.accessibilityIdentifier isEqualToString:identifier]) {
+      found = view;
+      return;
+    }
+    for (UIView *sub in view.subviews) walk(sub);
+  };
+  walk(self.presentedViewController.view);
+  return found;
+}
+- (void)hexFieldChanged:(UITextField *)field {
+  UIView *swatch = [self findInPresented:@"tkHexSwatch"];
+  UILabel *error = (UILabel *)[self findInPresented:@"tkHexError"];
+  NSString *clean = [field.text stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  BOOL valid = [TKSettings.shared applyCustomAccentHexPreview:clean];
+  if (valid) {
+    swatch.backgroundColor = [TKSettings colorFromHex:
+        [clean hasPrefix:@"#"] ? clean : [@"#" stringByAppendingString:clean]];
+    error.text = @"";
+  } else if (clean.length) {
+    error.text = @"Use 6 hex digits, like #ff6fb5.";
+  }
+}
+- (void)customAccentApplied:(UIButton *)sender {
+  UITextField *field = (UITextField *)[self findInPresented:@"tkHexField"];
+  UILabel *error = (UILabel *)[self findInPresented:@"tkHexError"];
+  if (![TKSettings.shared applyCustomAccentHex:field.text ?: @""]) {
+    error.text = @"That is not a hex colour. Use 6 hex digits, like #ff6fb5.";
+    return;
+  }
+  [self dismissViewControllerAnimated:YES completion:^{
+    [self rebuild];
+    [self showRestartBanner];
+    [self toast:[NSString stringWithFormat:@"Accent %@",
+                 TKSettings.shared.accentHex]];
+  }];
+}
+- (void)recentAccentTapped:(UIButton *)sender {
+  if (![TKSettings.shared applyCustomAccentHex:sender.accessibilityIdentifier])
+    return;
+  [self dismissViewControllerAnimated:YES completion:^{
+    [self rebuild];
+    [self showRestartBanner];
+    [self toast:[NSString stringWithFormat:@"Accent %@",
+                 TKSettings.shared.accentHex]];
+  }];
+}
+
 - (void)textEditorSheet:(NSString *)title subtitle:(NSString *)subtitle
             defaultsKey:(NSString *)defaultsKey
             placeholder:(NSString *)placeholder {
