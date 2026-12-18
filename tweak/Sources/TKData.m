@@ -40,6 +40,7 @@
         @{@"key":@"hideShop",@"title":@"Hide Shop",@"desc":@"the shop tab and product cards, gone",@"icon":@"bag",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"hideSuggested",@"title":@"Hide suggested accounts",@"desc":@"no more \"people you may know\" cards",@"icon":@"person.badge.plus",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"keywordFilter",@"title":@"Keyword filter",@"desc":@"videos matching your words get skipped",@"icon":@"line.3.horizontal.decrease.circle",@"type":@"p",@"default":@"3 words",@"options":@[@"Off",@"3 words",@"10 words",@"Custom list"]},
+        @{@"key":@"keywordList",@"title":@"Keyword list",@"desc":@"your words, comma separated",@"icon":@"list.bullet",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"translucentComments",@"title":@"Translucent comments",@"desc":@"see the video through the comment sheet",@"icon":@"bubble.left",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"commentSize",@"title":@"Comment text size",@"desc":@"bigger or smaller comment text",@"icon":@"textformat.size",@"type":@"p",@"default":@"Default",@"options":@[@"Small",@"Default",@"Large"]},
       ]},
@@ -70,6 +71,7 @@
         @{@"key":@"hashtagSets",@"title":@"Hashtag sets",@"desc":@"saved sets, one tap to drop in",@"icon":@"number",@"type":@"p",@"default":@"3 sets",@"options":@[@"Off",@"3 sets",@"8 sets",@"Unlimited"]},
         @{@"key":@"captionTemplates",@"title":@"Caption templates",@"desc":@"start from a caption you wrote once",@"icon":@"doc.text",@"type":@"p",@"default":@"2 templates",@"options":@[@"Off",@"2 templates",@"6 templates"]},
         @{@"key":@"draftNotes",@"title":@"Draft notes",@"desc":@"a note on every draft, so future you knows",@"icon":@"note.text",@"type":@"t",@"default":@YES,@"options":@[]},
+        @{@"key":@"draftNotesList",@"title":@"My draft notes",@"desc":@"notes for future you, kept in Tokify",@"icon":@"square.and.pencil",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"uploadReminder",@"title":@"Upload reminder",@"desc":@"a nudge when a draft sits too long",@"icon":@"bell",@"type":@"t",@"default":@NO,@"options":@[]},
       ]},
       @{@"id":@"font",@"title":@"Font",@"desc":@"family and size",@"icon":@"textformat",@"isNew":@NO,@"sub":@"The typeface the whole app speaks in.",@"rows":@[
@@ -105,7 +107,7 @@
         @{@"key":@"importSettings",@"title":@"Import settings",@"desc":@"from a file, or a pasted code",@"icon":@"square.and.arrow.down",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"reset",@"title":@"Reset Tokify",@"desc":@"every setting back to the defaults",@"icon":@"trash",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
-      @{@"id":@"about",@"title":@"About",@"desc":@"version, what's new",@"icon":@"rosette",@"isNew":@NO,@"sub":@"Tokify 1.0.0, beta 2. Built by Dieu.",@"rows":@[
+      @{@"id":@"about",@"title":@"About",@"desc":@"version, what's new",@"icon":@"rosette",@"isNew":@NO,@"sub":@"Tokify 1.0.0, beta 3. Built by Dieu.",@"rows":@[
         @{@"key":@"whatsNew",@"title":@"What's new",@"desc":@"the highlights for this version",@"icon":@"sparkles",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"version",@"title":@"Version",@"desc":@"the build you are running",@"icon":@"rosette",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"replaySetup",@"title":@"Replay setup",@"desc":@"see the first-load sheet again",@"icon":@"arrow.clockwise",@"type":@"a",@"default":@"",@"options":@[]},

@@ -308,7 +308,7 @@ static UIView *TKLogoTile(CGFloat size) {
   userRow.spacing = 7;
   userRow.alignment = UIStackViewAlignmentCenter;
   NSDictionary *capSizes = @{@"Small": @12.5, @"Default": @14, @"Large": @16, @"Extra large": @18};
-  UILabel *cap = TKLabel(@"beta 2 is here. the tweaks are live in the real feed now #tokify #fyp",
+  UILabel *cap = TKLabel(@"beta 3 is here. every toggle does something now #tokify #fyp",
                          [capSizes[[s stringForKey:@"appearance.captionSize"]] doubleValue] ?: 14,
                          [s boolForKey:@"font.boldCaptions"] ? UIFontWeightBold : UIFontWeightRegular,
                          UIColor.whiteColor);
@@ -1060,6 +1060,13 @@ static UIView *TKLogoTile(CGFloat size) {
     [self.stack addArrangedSubview:[self saturationPanel]];
   } else if ([@[@"features", @"fun", @"hide", @"avatar", @"myname", @"font"] containsObject:sid]) {
     [self.stack addArrangedSubview:[TKPreviewView new]];
+  } else if ([sid isEqualToString:@"appicon"]) {
+    UILabel *note = TKLabel(
+        @"iOS only allows alternate icons the app bundle already ships, "
+        "and the icon shape can never change. Tap a row to see what "
+        "TikTok actually offers.", 13, UIFontWeightRegular, TKMuted());
+    [self.stack addArrangedSubview:[self panelWithTitle:@"Heads up"
+        hint:@"Blocked by iOS, not by Tokify." current:@"" content:note]];
   }
 
   NSMutableArray *rows = [NSMutableArray array];
@@ -1289,7 +1296,8 @@ static UIView *TKLogoTile(CGFloat size) {
     [self rebuild];
     if ([section[@"id"] isEqualToString:@"appearance"]) [self showRestartBanner];
   } else if ([row[@"type"] isEqualToString:@"p"]) {
-    [self pickerSheet:key row:row];
+    if ([key hasPrefix:@"appicon."]) [self appIconSheet:key row:row];
+    else [self pickerSheet:key row:row];
   } else {
     [self actionTapped:key];
   }
@@ -1396,6 +1404,22 @@ static UIView *TKLogoTile(CGFloat size) {
     UIButton *keep = [sheet bigButton:@"Keep my settings" style:1];
     [keep addTarget:self action:@selector(dismissSheet) forControlEvents:UIControlEventTouchUpInside];
     [self presentViewController:sheet animated:YES completion:nil];
+  } else if ([key isEqualToString:@"feed.keywordList"]) {
+    [self textEditorSheet:@"Keyword list"
+        subtitle:@"One word per line, or comma separated. Videos whose caption "
+                 "or author matches get skipped. Empty list filters nothing."
+        defaultsKey:@"tokify.keywords"
+        placeholder:@"spoiler, jumpscare"];
+  } else if ([key isEqualToString:@"creator.draftNotesList"]) {
+    if (![TKSettings.shared boolForKey:@"creator.draftNotes"]) {
+      [self toast:@"Turn Draft notes on first"];
+      return;
+    }
+    [self textEditorSheet:@"My draft notes"
+        subtitle:@"Kept in Tokify for future you. TikTok does not expose its "
+                 "drafts, so notes live here, not on the drafts themselves."
+        defaultsKey:@"tokify.draftNotesList"
+        placeholder:@"Draft idea: ..."];
   } else if ([key isEqualToString:@"about.whatsNew"] || [key isEqualToString:@"about.replaySetup"]) {
     [TKMenuViewController presentWhatsNewFrom:self];
   } else if ([key isEqualToString:@"about.version"]) {
@@ -1413,6 +1437,137 @@ static UIView *TKLogoTile(CGFloat size) {
     [self toast:@"Tokify reset to defaults"];
   }];
 }
+// Free-text editor sheet (keyword list, draft notes). Persists straight to
+// NSUserDefaults under the given tokify.* key and notifies the feature
+// layer through the usual settings-changed notification.
+- (void)textEditorSheet:(NSString *)title subtitle:(NSString *)subtitle
+            defaultsKey:(NSString *)defaultsKey
+            placeholder:(NSString *)placeholder {
+  TKSheetViewController *sheet = [TKSheetViewController new];
+  [sheet loadViewIfNeeded];
+  [sheet addTitle:title subtitle:subtitle];
+  UITextView *text = [UITextView new];
+  text.backgroundColor = [TKSettings colorFromHex:@"#0d110e"];
+  text.textColor = TKText();
+  text.font = [UIFont systemFontOfSize:15];
+  text.layer.cornerRadius = 18;
+  text.layer.borderWidth = 1;
+  text.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.11].CGColor;
+  text.accessibilityIdentifier = @"tkEditorText";
+  text.text = [NSUserDefaults.standardUserDefaults stringForKey:defaultsKey]
+      ?: @"";
+  if (!text.text.length) text.text = placeholder;
+  [text.heightAnchor constraintEqualToConstant:150].active = YES;
+  [sheet.stack addArrangedSubview:text];
+  UIButton *save = [sheet bigButton:@"Save" style:0];
+  save.accessibilityIdentifier = defaultsKey;
+  save.accessibilityValue = placeholder;
+  [save addTarget:self action:@selector(textEditorSaved:)
+      forControlEvents:UIControlEventTouchUpInside];
+  UIButton *cancel = [sheet bigButton:@"Cancel" style:1];
+  [cancel addTarget:self action:@selector(dismissSheet)
+      forControlEvents:UIControlEventTouchUpInside];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (UITextView *)findEditorTextView:(UIView *)view {
+  if ([view.accessibilityIdentifier isEqualToString:@"tkEditorText"] &&
+      [view isKindOfClass:UITextView.class])
+    return (UITextView *)view;
+  for (UIView *sub in view.subviews) {
+    UITextView *found = [self findEditorTextView:sub];
+    if (found) return found;
+  }
+  return nil;
+}
+- (void)textEditorSaved:(UIButton *)sender {
+  UITextView *text = [self findEditorTextView:self.presentedViewController.view];
+  NSString *value = text.text ?: @"";
+  if ([value isEqualToString:sender.accessibilityValue]) value = @"";
+  [NSUserDefaults.standardUserDefaults setObject:value
+                                          forKey:sender.accessibilityIdentifier];
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"tokify.settingsChanged" object:nil];
+  [self dismissViewControllerAnimated:YES completion:^{
+    [self rebuild];
+    [self toast:@"Saved"];
+  }];
+}
+
+// App icon: iOS only allows alternate icons the app bundle already ships,
+// and the shape can never change. List what TikTok actually declares; if
+// it declares nothing usable, say so instead of silently doing nothing.
+- (void)appIconSheet:(NSString *)key row:(NSDictionary *)row {
+  NSDictionary *icons = [NSBundle.mainBundle
+      objectForInfoDictionaryKey:@"CFBundleIcons"];
+  NSDictionary *alternates = icons[@"CFBundleAlternateIcons"];
+  NSArray<NSString *> *names =
+      [alternates isKindOfClass:NSDictionary.class]
+          ? [alternates.allKeys sortedArrayUsingSelector:@selector(compare:)]
+          : @[];
+  BOOL supported = UIApplication.sharedApplication.supportsAlternateIcons;
+  TKSheetViewController *sheet = [TKSheetViewController new];
+  [sheet loadViewIfNeeded];
+  if (!supported || !names.count) {
+    [sheet addTitle:row[@"title"]
+        subtitle:@"TikTok does not ship alternate icons Tokify can switch "
+                 "to, and iOS never lets an app change its icon shape. "
+                 "This one is blocked by iOS, not by Tokify."];
+    UIButton *done = [sheet bigButton:@"Got it" style:0];
+    [done addTarget:self action:@selector(dismissSheet)
+        forControlEvents:UIControlEventTouchUpInside];
+    [self presentViewController:sheet animated:YES completion:nil];
+    return;
+  }
+  [sheet addTitle:row[@"title"]
+      subtitle:@"Icons TikTok itself ships. iOS will ask before switching. "
+               "Icon shape cannot change on iOS."];
+  NSMutableArray *rows = [NSMutableArray array];
+  NSMutableArray<NSString *> *choices = [NSMutableArray arrayWithObject:@""];
+  [choices addObjectsFromArray:names];
+  NSString *current = UIApplication.sharedApplication.alternateIconName ?: @"";
+  for (NSString *name in choices) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.accessibilityIdentifier = name;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:56].active = YES;
+    [button addTarget:self action:@selector(appIconChosen:)
+        forControlEvents:UIControlEventTouchUpInside];
+    TKSealView *seal = [TKSealView new];
+    seal.on = [current isEqualToString:name];
+    UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[
+      TKLabel(name.length ? name : @"Classic (default)", 15.5,
+              UIFontWeightBold, TKText()), seal]];
+    inner.spacing = 12;
+    inner.alignment = UIStackViewAlignmentCenter;
+    inner.userInteractionEnabled = NO;
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [button addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+      [inner.topAnchor constraintEqualToAnchor:button.topAnchor constant:10],
+      [inner.bottomAnchor constraintEqualToAnchor:button.bottomAnchor constant:-10],
+      [inner.leadingAnchor constraintEqualToAnchor:button.leadingAnchor constant:12],
+      [inner.trailingAnchor constraintEqualToAnchor:button.trailingAnchor constant:-12],
+    ]];
+    [rows addObject:button];
+  }
+  [sheet addGroup:rows];
+  UIButton *cancel = [sheet bigButton:@"Cancel" style:1];
+  [cancel addTarget:self action:@selector(dismissSheet)
+      forControlEvents:UIControlEventTouchUpInside];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)appIconChosen:(UIButton *)sender {
+  NSString *name = sender.accessibilityIdentifier;
+  [UIApplication.sharedApplication
+      setAlternateIconName:name.length ? name : nil
+          completionHandler:^(NSError *error) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self dismissViewControllerAnimated:YES completion:^{
+        [self toast:error ? @"iOS refused that icon" : @"Icon switched"];
+      }];
+    });
+  }];
+}
+
 - (void)importSheet {
   TKSheetViewController *sheet = [TKSheetViewController new];
   [sheet loadViewIfNeeded];
