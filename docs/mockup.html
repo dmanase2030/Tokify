@@ -22,6 +22,7 @@
 
   /* ---------- phone ---------- */
   .phone {
+    --bg: #090c0a;
     --accent: #8fe3a8;
     --accent-ink: #0d1a10;
     --card: #161b17;
@@ -51,10 +52,7 @@
     width: 100%; height: 100%;
     border-radius: 46px;
     overflow: hidden;
-    background: linear-gradient(180deg,
-      color-mix(in srgb, var(--accent) 15%, #0b100c) 0,
-      color-mix(in srgb, var(--accent) 6%, #0a0e0b) 240px,
-      #090c0a 520px);
+    background: var(--bg);
     color: var(--text);
     isolation: isolate;
   }
@@ -86,7 +84,24 @@
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
   }
   .home::-webkit-scrollbar, .page-scroll::-webkit-scrollbar { display: none; }
-  .home-inner { padding: 64px 16px calc(64px + var(--safe-b)); }
+  .home-inner { padding: 0 16px calc(20px + var(--safe-b)); }
+  .topbar { position: sticky; top: 0; z-index: 40; background: var(--bg);
+    margin: 0 -16px 12px; padding: 60px 16px 12px; border-bottom: 1px solid var(--line); }
+  .topbar .app-head { padding-bottom: 10px; }
+  .topbar .search { margin-bottom: 0; }
+  .status-pill { display: inline-block; margin-top: 12px; font-size: 11.5px; font-weight: 700;
+    color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+    padding: 5px 10px; border-radius: 999px; }
+  .card-foot { margin-top: auto; padding-top: 10px; font-size: 11.5px; font-weight: 700; color: var(--faint); }
+  .card-foot.on { color: var(--accent); }
+  .home-done { position: sticky; bottom: 0; z-index: 40; background: var(--bg);
+    margin: 14px -16px calc(-20px - var(--safe-b)); padding: 10px 16px calc(10px + var(--safe-b));
+    border-top: 1px solid var(--line); }
+  .sections-label { font-size: 12px; font-weight: 700; color: var(--faint);
+    letter-spacing: .06em; margin: 2px 4px 10px; }
+  .page-note { text-align: center; color: var(--faint); font-size: 12px; padding: 4px 10px 14px; }
+  .empty button { margin-top: 16px; min-height: 44px; padding: 0 22px; border-radius: 999px;
+    background: var(--accent); color: var(--accent-ink); font-weight: 800; }
 
   /* ---------- header ---------- */
   .app-head { display: flex; align-items: center; gap: 12px; padding: 2px 2px 16px; }
@@ -186,10 +201,7 @@
     position: absolute; inset: 0; z-index: 30;
     transform: translateX(102%);
     transition: transform .34s cubic-bezier(.32,.72,.24,1);
-    background: linear-gradient(180deg,
-      color-mix(in srgb, var(--accent) 16%, #0b100c) 0,
-      color-mix(in srgb, var(--accent) 6%, #0a0e0b) 260px,
-      #090c0a 540px);
+    background: var(--bg);
     visibility: hidden;
   }
   .page.open { transform: translateX(0); visibility: visible; }
@@ -199,15 +211,18 @@
     color: var(--accent); font-size: 16px; font-weight: 600;
     min-height: 40px; padding: 0 10px 0 0; margin-left: -4px;
   }
-  .page-head { text-align: center; padding: 2px 10px 20px; }
+  .page-head { display: flex; gap: 14px; align-items: flex-start; padding: 6px 2px 18px; }
+  .page-head .badge { margin: 0; }
+  .page-head-text { flex: 1; min-width: 0; }
   .page-index {
     display: inline-block; font-size: 12px; font-weight: 700; color: var(--accent);
     background: color-mix(in srgb, var(--accent) 13%, transparent);
     border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
     padding: 4px 12px; border-radius: 999px; font-variant-numeric: tabular-nums;
   }
-  .page-head h1 { margin: 12px 0 0; font-size: 35px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
-  .page-head p { margin: 8px auto 0; font-size: 13.5px; color: var(--muted); line-height: 1.45; max-width: 280px; }
+  .page-head h1 { margin: 0; font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
+  .page-head p { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+  .page-head .page-index { margin-top: 10px; }
 
   .group {
     background: var(--card); border: 1px solid var(--line);
@@ -310,7 +325,7 @@
   .preview {
     position: relative; border-radius: 28px; overflow: hidden;
     border: 1px solid var(--line-2); margin-bottom: 12px;
-    height: 446px; background: #0d1713; flex: none;
+    height: 400px; background: #0d1713; flex: none;
   }
   .preview .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
   .preview .scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.34), transparent 22%, transparent 55%, rgba(0,0,0,.62)); }
@@ -398,7 +413,7 @@
   .overlay.show { opacity: 1; pointer-events: auto; }
   .sheet {
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 85;
-    background: #171c18; border-top: 1px solid var(--line-2);
+    background: var(--bg); border-top: 1px solid var(--line-2);
     border-radius: 32px 32px 0 0; padding: 10px 18px calc(24px + var(--safe-b));
     transform: translateY(105%); transition: transform .36s cubic-bezier(.32,.78,.26,1);
     max-height: 86%; overflow-y: auto; scrollbar-width: none;
@@ -423,14 +438,14 @@
   .sheet .big-btn.danger { background: #ff6a55; color: #220d09; }
   .sheet .big-btn:active { transform: scale(.985); }
   .code-box {
-    background: #0d110e; border: 1px solid var(--line-2); border-radius: 18px;
+    background: var(--card-2); border: 1px solid var(--line-2); border-radius: 18px;
     padding: 14px; font-family: ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 11.5px; line-height: 1.55; color: var(--accent);
     word-break: break-all; max-height: 118px; overflow-y: auto;
   }
   .sheet textarea {
     width: 100%; min-height: 92px; resize: none; margin-top: 12px;
-    background: #0d110e; border: 1px solid var(--line-2); border-radius: 18px;
+    background: var(--card); border: 1px solid var(--line-2); border-radius: 18px;
     color: var(--text); font-family: ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 12px; line-height: 1.5; padding: 13px 14px; outline: 0;
   }
@@ -458,7 +473,7 @@
     position: absolute; left: 50%; bottom: calc(112px + var(--safe-b)); z-index: 96;
     transform: translate(-50%, 18px); opacity: 0; pointer-events: none;
     display: flex; align-items: center; gap: 8px; white-space: nowrap; max-width: 90%;
-    background: #20261f; border: 1px solid var(--line-2); color: var(--text);
+    background: var(--card-2); border: 1px solid var(--line-2); color: var(--text);
     font-size: 13.5px; font-weight: 700; padding: 11px 17px; border-radius: 999px;
     box-shadow: 0 14px 34px rgba(0,0,0,.5);
     transition: transform .3s cubic-bezier(.3,1.25,.45,1), opacity .2s;
@@ -506,8 +521,10 @@
   .quick::-webkit-scrollbar { display: none; }
   .chip { flex: none; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,.07); color: var(--muted); border: 1px solid var(--line); font-size: 13px; font-weight: 700; transition: background .18s, color .18s; }
   .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-  .page-head .badge { margin: 0 auto 12px; }
-  .done-wrap { position: sticky; bottom: 0; padding-bottom: 6px; margin-bottom: -6px; background: linear-gradient(to top, #090c0a 65%, transparent); z-index: 10; }
+  .page-head .badge { flex: none; }
+  .done-wrap { position: sticky; bottom: 0; z-index: 10; background: var(--bg);
+    margin: 0 -16px calc(-30px - var(--safe-b)); padding: 10px 16px calc(10px + var(--safe-b));
+    border-top: 1px solid var(--line); }
 
   /* ---------- mobile: full screen ---------- */
   @media (max-width: 560px) {
@@ -542,24 +559,25 @@
 
     <main class="home" id="home">
       <div class="home-inner">
-        <header class="app-head">
-          <div class="logo-tile" id="logoTile"></div>
-          <div>
-            <div class="name">Tokify</div>
-            <div class="sub">Mod settings &middot; version 1.0.0</div>
+        <div class="topbar">
+          <header class="app-head">
+            <div class="logo-tile" id="logoTile"></div>
+            <div>
+              <div class="name">Tokify</div>
+              <div class="sub" id="appSub">Mod settings</div>
+            </div>
+            <button class="beta-pill" id="betaPill" type="button">BETA</button>
+          </header>
+          <div class="search" id="searchBox">
+            <span id="searchIcon"></span>
+            <input id="searchInput" type="search" placeholder="Search all 111 settings" autocomplete="off" aria-label="Search all settings" />
+            <button class="clear" id="searchClear" type="button" aria-label="Clear search"></button>
           </div>
-          <button class="beta-pill" id="betaPill" type="button">BETA 1</button>
-        </header>
-
-        <section class="hero" id="hero"></section>
-
-        <div class="search" id="searchBox">
-          <span id="searchIcon"></span>
-          <input id="searchInput" type="search" placeholder="Search every setting" autocomplete="off" aria-label="Search every setting" />
-          <button class="clear" id="searchClear" type="button" aria-label="Clear search"></button>
         </div>
 
+        <section class="hero" id="hero"></section>
         <div id="homeBody"></div>
+        <div class="home-done"><button type="button" class="done" data-home-done>Done</button></div>
       </div>
     </main>
 
@@ -656,6 +674,8 @@ var I = {
   trash:'<path d="M4.5 6.5h15M9.5 6V4.5h5V6M6.5 6.5l1 13.5h9l1-13.5M10 10.5v6M14 10.5v6"/>',
   sliders:'<path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="17" r="2.2"/>',
   abc:'<text x="12" y="16" text-anchor="middle" font-size="10.5" font-weight="800" fill="currentColor" stroke="none" font-family="-apple-system,sans-serif">Abc</text>',
+  stethoscope:'<path d="M6 4v5a4 4 0 0 0 8 0V4"/><path d="M10 13v2.5a4.5 4.5 0 0 0 9 0V13"/><circle cx="19" cy="10.5" r="2.2"/><path d="M4.5 4H6M14 4h1.5"/>',
+  sidebar:'<rect x="4" y="5" width="16" height="14" rx="3"/><path d="M9.5 5v14"/>',
   aa:'<text x="12" y="17" text-anchor="middle" font-size="13" font-weight="800" fill="currentColor" stroke="none" font-family="-apple-system,sans-serif">Aa</text>'
 };
 function icon(name, size, sw) {
@@ -695,8 +715,18 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.9';
+var VERSION = '1.0.0-beta.10';
 var CHANGELOG = {
+  '1.0.0-beta.10': [
+    {icon:'sliders', title:'Settings, redone',
+     description:'Every menu screen rebuilt: sticky search, a Done button that is always there, and plainer words on all 111 settings.'},
+    {icon:'search', title:'Search that stays put',
+     description:'Search all 111 settings from the top bar. The keyboard and your place stay while you type.'},
+    {icon:'palette', title:'Flat, in every theme',
+     description:'No glow or gradients. Mint, Larpz Pink, Midnight, Sunset, Mono and custom accents all stay readable.'},
+    {icon:'stethoscope', title:'Status up front',
+     description:'The home screen shows features on, what changed, your version and launch stage. Diagnostics is one tap away.'}
+  ],
   '1.0.0-beta.9': [
     {icon:'shield', title:'Crash isolation',
      description:'If a tweak ever crashes the app, Tokify turns just that one off next launch and tells you. The rest keep working.'},
@@ -706,11 +736,11 @@ var CHANGELOG = {
      description:'Last applied tweak, auto-disabled tweaks, and per-group fired counts in About > Diagnostics.'},
   ],
   '1.0.0-beta.8': [
-    {icon:'sidebar.left', title:'Tokify in the side drawer',
+    {icon:'sidebar', title:'Tokify in the side drawer',
      description:'The profile side menu gets a Tokify row under Settings and privacy. The Settings card and floating button still work too.'},
     {icon:'stethoscope', title:'Diagnostics in About',
      description:'See stages, hooks and safe mode at a glance, and copy it in one tap.'},
-    {icon:'chevron.right', title:'Menu layout fixed',
+    {icon:'chevR', title:'Menu layout fixed',
      description:'Row chevrons no longer stretch, the Done pill is readable in every theme, and values stop crowding descriptions.'},
   ],
   '1.0.0-beta.7': [
@@ -722,6 +752,24 @@ var CHANGELOG = {
     { icon:'grid', title:'Tokify in TikTok settings', description:'A Tokify button inside TikTok\'s own Settings page opens the mod menu, next to the floating button.' },
     { icon:'shield', title:'Crash-loop safe mode', description:'If a launch ever dies early, the next one pauses features and keeps the menu reachable instead of crashing again.' },
     { icon:'sparkles', title:'Launch crash fixes', description:'Tab changes wait out login sheets and transitions, and hierarchy scans are capped and snapshot-safe.' }
+  ],
+  '1.0.0-beta.4': [
+    { icon:'sliders', title:'Presets', description:'Clean Feed, Creator, Minimal and Max Fun in one tap — plus your own saved preset.' },
+    { icon:'target', title:'Open it your way', description:'Shake, two-finger tap or long-press the profile tab. The button can auto-hide to the edge.' },
+    { icon:'note', title:'Bookmarks and watch stats', description:'Save video links with the bookmark chip, and see your numbers — on this phone only.' },
+    { icon:'eye', title:'Screenshot mode', description:'Four-finger tap hides everything for a clean shot.' }
+  ],
+  '1.0.0-beta.3': [
+    { icon:'filter', title:'Every toggle works now', description:'Upload dates, keyword filter, capsule tabs and the floating tab bar.' },
+    { icon:'wind', title:'Motion, with feeling', description:'Motion blur, follow animation, and lists that cascade in.' },
+    { icon:'sticky', title:'Creator, finished', description:'Draft notes kept in Tokify and a daily upload reminder.' },
+    { icon:'cc', title:'Captions and gradient names', description:'Captions turn themselves on, and gradient name is a real gradient.' }
+  ],
+  '1.0.0-beta.2': [
+    { icon:'zap', title:'The tweaks are live', description:'Auto-scroll, progress bar, playback speed, loop and hold for 2x work in the real feed.' },
+    { icon:'eyeOff', title:'Cleaner feed', description:'Hide Shop, LIVE, the right rail, captions and top tabs.' },
+    { icon:'user', title:'Avatars and names', description:'Avatar shapes, accent rings, name colours and the Tokify badge.' },
+    { icon:'shield', title:'Confirm before you tap', description:'Confirm like, follow and share, copy captions, open links in Safari.' }
   ],
   '1.0.0-beta.5': [
     { icon:'palette', title:'Theme packs', description:'Larpz Pink, Midnight, Sunset and Mono — menu and feed in one tap, plus any custom hex accent.' },
@@ -748,167 +796,167 @@ function versionLabel(v){
 /* ================= data ================= */
 /* row: [key, title, description, icon, type, default, options]  type: t=toggle p=picker a=action */
 var SECTIONS = [
- { id:'presets', title:'Presets', desc:'clean, creator, minimal, fun', icon:'sliders', isNew:true,
-   sub:'One tap, a whole setup. Save your own, too.', rows:[
-   ['cleanFeed','Clean Feed','hide the noise, keep the videos','eyeOff','a'],
-   ['creator','Creator','posting tools, counts and dates on','pen','a'],
-   ['minimal','Minimal','just the video, almost nothing else','contrast','a'],
-   ['maxFun','Max Fun','everything loud, all at once','sparkles','a'],
-   ['myPreset','My preset','apply the setup you saved','note','a'],
-   ['savePreset','Save my preset','store the current setup as yours','save','a']
+ { id:'presets', title:'Presets', desc:'one-tap setups, plus yours', icon:'sliders', isNew:true,
+   sub:'One tap sets a whole group of settings. Nothing is removed, and you can change anything after.', rows:[
+   ['cleanFeed','Clean Feed','Hide Shop, LIVE and suggested accounts; keep the videos','eyeOff','a'],
+   ['creator','Creator','Turn on posting helpers, exact counts and upload dates','pen','a'],
+   ['minimal','Minimal','Hide tabs and chrome so the video fills the screen','contrast','a'],
+   ['maxFun','Max Fun','Turn on the loud extras: motion, colour and effects','sparkles','a'],
+   ['myPreset','My preset','Apply the setup you saved with Save my preset','note','a'],
+   ['savePreset','Save my preset','Save every current setting as My preset','save','a']
  ]},
- { id:'features', title:'Features', desc:'scroll, confirm, copy', icon:'grid',
-   sub:'The everyday stuff, tuned the way you like it.', rows:[
-   ['autoScroll','Auto-scroll','moves to the next video when one ends','scroll','t',true],
-   ['progressBar','Progress bar','a scrub bar on every video, in accent','progress','t',true],
-   ['confirmLike','Confirm like','ask before a like goes through','heart','t',true],
-   ['confirmFollow','Confirm follow','ask before following someone','userPlus','t',false],
-   ['copyDesc','Copy description','long-press any caption to copy it','copy','t',true],
-   ['safariLinks','Open links in Safari','links leave the app instead of the in-app browser','compass','t',false],
-   ['defaultTab','Default tab','where TikTok opens, from next launch','home','p','For You',['Following','For You','Profile']],
-   ['noPullRefresh','Disable pull-to-refresh','pulling down stops reloading the feed','refresh','t',false],
-   ['exactCounts','Exact counts','12,408 likes instead of 12.4K','hash','t',false],
-   ['showDate','Show upload date','how long ago it was posted, by the username','file','t',false],
-   ['openGesture','Open Tokify with','how the menu opens','target','p','Floating button',['Floating button','Shake','Two-finger tap','Long-press profile tab']],
-   ['autoHideButton','Auto-hide button','the floating button fades to the edge','eyeOff','p','Never',['Never','3 seconds','5 seconds','10 seconds']],
-   ['bookmarkChip','Bookmark button','a small save chip on every video','note','t',false],
-   ['bookmarks','Bookmarks','saved video links, kept in Tokify','note','a'],
-   ['settingsEntry','Tokify in TikTok menus','Tokify in TikTok Settings and the side drawer','grid','t',true],
-   ['videoInfo','Video info panel','three-finger tap shows the real numbers','search','t',false]
+ { id:'features', title:'Features', desc:'scroll, confirm, copy, open', icon:'grid',
+   sub:'The everyday settings: scrolling, confirmations, copying and how Tokify opens.', rows:[
+   ['autoScroll','Auto-scroll','Move to the next video when the current one ends','scroll','t',true],
+   ['progressBar','Progress bar','Show a scrub bar on videos. Style is in Playback','progress','t',true],
+   ['confirmLike','Confirm like','Ask before a double-tap like goes through','heart','t',true],
+   ['confirmFollow','Confirm follow','Ask before following an account','userPlus','t',false],
+   ['copyDesc','Copy description','Long-press a caption to copy its text','copy','t',true],
+   ['safariLinks','Open links in Safari','Open links in Safari instead of TikTok\'s browser','compass','t',false],
+   ['defaultTab','Default tab','Tab TikTok opens on. Applies from next launch','home','p','For You',['Following','For You','Profile']],
+   ['noPullRefresh','Disable pull-to-refresh','Stop pull-down from reloading the feed','refresh','t',false],
+   ['exactCounts','Exact counts','Show 12,408 instead of 12.4K, where TikTok exposes the real count','hash','t',false],
+   ['showDate','Show upload date','Show upload age by the username, where TikTok exposes it','file','t',false],
+   ['openGesture','Open Tokify with','Extra way to open this menu, besides the floating button','target','p','Floating button',['Floating button','Shake','Two-finger tap','Long-press profile tab']],
+   ['autoHideButton','Auto-hide button','Fade the floating button to the edge after a delay','eyeOff','p','Never',['Never','3 seconds','5 seconds','10 seconds']],
+   ['bookmarkChip','Bookmark button','Show a small save chip on videos for Bookmarks','note','t',false],
+   ['bookmarks','Bookmarks','Saved video links and notes, kept in Tokify','note','a'],
+   ['settingsEntry','Tokify in TikTok menus','Show Tokify in TikTok Settings and the profile side drawer','grid','t',true],
+   ['videoInfo','Video info panel','Three-finger tap shows counts, date and video details','search','t',false]
  ]},
- { id:'appearance', title:'Appearance', desc:'accent, tab bar, profile', icon:'palette', isNew:true,
-   sub:'Pick an accent and watch the whole app follow.', rows:[
-   ['themePack','Theme pack','a whole look in one tap, menu and feed','palette','p','Mint',['Mint','Larpz Pink','Midnight','Sunset','Mono']],
-   ['customAccent','Custom accent','any hex colour, plus your recents','droplet','a'],
-   ['coloursAccent','TikTok colours in accent','likes, follow, story ring — in accent','droplet','t',true],
-   ['bgAccent','Backgrounds in accent','backgrounds and buttons take the accent too','image','t',false],
-   ['capsuleTabs','Feed tabs on a capsule','Following / For You on a floating pill','capsule','t',true],
-   ['newTabBar','New tab bar','floating capsule, the tab opens under it','tabbar','t',true],
-   ['adaptive','Adaptive interface','colours flow with the video on screen','contrast','t',false],
-   ['captionSize','Caption size','how big video captions render','type','p','Default',['Small','Default','Large','Extra large']],
-   ['captionBackground','Caption background','what sits behind caption text','image','p','Default',['Default','None','Blur','Solid']],
-   ['buttonOpacity','Button opacity','the right rail, faded to taste','opacity','p','100%',['60%','80%','100%']],
-   ['profileColumns','Profile grid columns','how many videos across a profile','grid','p','Default',['Default','3','4','5']],
-   ['profileThumb','Profile thumbnail shape','square or tall profile thumbnails','image','p','Default',['Default','Square','Tall']]
+ { id:'appearance', title:'Appearance', desc:'theme, accent, tab bar, profile', icon:'palette', isNew:true,
+   sub:'Theme packs and accent colour for the menu and the feed. Preview updates as you change things.', rows:[
+   ['themePack','Theme pack','Menu colours, accent and saturation in one tap','palette','p','Mint',['Mint','Larpz Pink','Midnight','Sunset','Mono']],
+   ['customAccent','Custom accent','Any hex colour. Overrides the theme pack accent','droplet','a'],
+   ['coloursAccent','TikTok colours in accent','Recolour likes, follow buttons and story rings','droplet','t',true],
+   ['bgAccent','Backgrounds in accent','Tint backgrounds and buttons with the accent too','image','t',false],
+   ['capsuleTabs','Feed tabs on a capsule','Put Following / For You on a floating pill','capsule','t',true],
+   ['newTabBar','New tab bar','Floating capsule tab bar instead of the flat bar','tabbar','t',true],
+   ['adaptive','Adaptive interface','Tint interface colours from the video on screen','contrast','t',false],
+   ['captionSize','Caption size','Size of video caption text','type','p','Default',['Small','Default','Large','Extra large']],
+   ['captionBackground','Caption background','What sits behind caption text: nothing, blur or solid','image','p','Default',['Default','None','Blur','Solid']],
+   ['buttonOpacity','Button opacity','Fade the right rail buttons to this opacity','opacity','p','100%',['60%','80%','100%']],
+   ['profileColumns','Profile grid columns','Videos across a profile grid. Applies on profile screens','grid','p','Default',['Default','3','4','5']],
+   ['profileThumb','Profile thumbnail shape','Square or tall thumbnails on profile grids','image','p','Default',['Default','Square','Tall']]
  ]},
- { id:'playback', title:'Playback', desc:'speed, loop, gestures', icon:'play',
-   sub:'How videos play, loop and respond to your thumb.', rows:[
-   ['speed','Playback speed','the speed every video starts at','gauge','p','1x',['0.5x','0.75x','1x','1.25x','1.5x','2x']],
-   ['loop','Loop video','keep the current video going','loop','t',false],
-   ['holdSpeed','Hold for 2x','press and hold to speed up, release to go back','zap','t',true],
-   ['sleepTimer','Sleep timer','Tokify closes itself after a while','bell','p','Off',['Off','15 min','30 min','60 min']],
-   ['startMuted','Start muted','open quiet, tap for sound','mute','t',false],
-   ['seekGestures','Seek gestures','double-tap the sides to skip','seek','t',true],
-   ['volumeGesture','Volume gesture','slide the right edge for volume','volume','t',false],
-   ['seekAmount','Seek amount','how far a double-tap side skip jumps','seek','p','10 seconds',['5 seconds','10 seconds','15 seconds','30 seconds']],
-   ['progressStyle','Progress bar style','thin, thick, or glowing','progress','p','Thin',['Thin','Thick','Glow']],
-   ['progressPosition','Progress bar position','bottom of the video, or the top','scroll','p','Bottom',['Bottom','Top']],
-   ['progressColour','Progress bar colour','accent, or plain white','droplet','p','Accent',['Accent','White']],
-   ['speedMemory','Speed memory','remember your speed for each creator','gauge','t',false],
-   ['clearSpeedMemory','Clear speed memory','forget every remembered creator speed','trash','a']
+ { id:'playback', title:'Playback', desc:'speed, loop, seek, progress', icon:'play',
+   sub:'How videos play, loop, seek and show progress.', rows:[
+   ['speed','Playback speed','Speed every video starts at','gauge','p','1x',['0.5x','0.75x','1x','1.25x','1.5x','2x']],
+   ['loop','Loop video','Restart the current video instead of moving on','loop','t',false],
+   ['holdSpeed','Hold for 2x','Press and hold a video for 2x. Release to go back','zap','t',true],
+   ['sleepTimer','Sleep timer','Close TikTok after this long. Off means never','bell','p','Off',['Off','15 min','30 min','60 min']],
+   ['startMuted','Start muted','Start videos muted. Tap a video for sound','mute','t',false],
+   ['seekGestures','Seek gestures','Double-tap the left or right side to seek','seek','t',true],
+   ['volumeGesture','Volume gesture','Slide on the right edge to change volume','volume','t',false],
+   ['seekAmount','Seek amount','How far each double-tap seek jumps','seek','p','10 seconds',['5 seconds','10 seconds','15 seconds','30 seconds']],
+   ['progressStyle','Progress bar style','Thin, thick or glowing progress bar','progress','p','Thin',['Thin','Thick','Glow']],
+   ['progressPosition','Progress bar position','Progress bar at the bottom or top of the video','scroll','p','Bottom',['Bottom','Top']],
+   ['progressColour','Progress bar colour','Progress bar in your accent or plain white','droplet','p','Accent',['Accent','White']],
+   ['speedMemory','Speed memory','Remember playback speed separately for each creator','gauge','t',false],
+   ['clearSpeedMemory','Clear speed memory','Forget every remembered creator speed. Asks first','trash','a']
  ]},
- { id:'feed', title:'Feed', desc:'hide LIVE, filters, comments', icon:'layers',
-   sub:'Shape the For You page around what you actually watch.', rows:[
-   ['hideLive','Hide LIVE','no live streams in the feed','radio','t',false],
-   ['hideShop','Hide Shop','the shop tab and product cards, gone','bag','t',true],
-   ['hideSuggested','Hide suggested accounts','no more "people you may know" cards','userPlus','t',false],
-   ['keywordFilter','Keyword filter','videos matching your words get skipped','filter','p','3 words',['Off','3 words','10 words','Custom list']],
-   ['keywordList','Keyword list','your words, comma separated','list','a'],
-   ['translucentComments','Translucent comments','see the video through the comment sheet','comment','t',true],
-   ['commentSize','Comment text size','bigger or smaller comment text','type','p','Default',['Small','Default','Large']],
-   ['commentKeywords','Highlight comments','words that light comments up in accent','comment','a'],
-   ['commentHideWords','Hide comments with','words that blank a comment out','eyeOff','a'],
-   ['hideUnder','Hide videos under','skip the too-short ones','gauge','p','Off',['Off','5 seconds','10 seconds','15 seconds','30 seconds']],
-   ['hideOver','Hide videos over','skip the too-long ones','gauge','p','Off',['Off','1 minute','3 minutes','5 minutes','10 minutes']],
-   ['hideWatched','Hide already watched','videos you saw before today stay gone','eyeOff','t',false],
-   ['blockedCreators','Creator blocklist','usernames whose videos never show','userPlus','a']
+ { id:'feed', title:'Feed', desc:'filters, LIVE, Shop, comments', icon:'layers',
+   sub:'What shows in your feed, and how comments look.', rows:[
+   ['hideLive','Hide LIVE','Remove LIVE streams from the feed where detected','radio','t',false],
+   ['hideShop','Hide Shop','Remove the Shop tab and product cards where detected','bag','t',true],
+   ['hideSuggested','Hide suggested accounts','Remove suggested-account cards from the feed','userPlus','t',false],
+   ['keywordFilter','Keyword filter','Skip videos matching your keyword list','filter','p','3 words',['Off','3 words','10 words','Custom list']],
+   ['keywordList','Keyword list','Words to filter, comma separated or one per line','list','a'],
+   ['translucentComments','Translucent comments','See the video through the comment sheet','comment','t',true],
+   ['commentSize','Comment text size','Text size inside comments','type','p','Default',['Small','Default','Large']],
+   ['commentKeywords','Highlight comments','Highlight comments containing these words','comment','a'],
+   ['commentHideWords','Hide comments with','Blank out comments containing these words','eyeOff','a'],
+   ['hideUnder','Hide videos under','Skip videos shorter than this','gauge','p','Off',['Off','5 seconds','10 seconds','15 seconds','30 seconds']],
+   ['hideOver','Hide videos over','Skip videos longer than this','gauge','p','Off',['Off','1 minute','3 minutes','5 minutes','10 minutes']],
+   ['hideWatched','Hide already watched','Skip videos you watched before today','eyeOff','t',false],
+   ['blockedCreators','Creator blocklist','Usernames whose videos never show in your feed','userPlus','a']
  ]},
- { id:'avatar', title:'Avatar', desc:'shape, outline, rings', icon:'user',
-   sub:'Profile pictures, your shape and your colours.', rows:[
-   ['shape','Avatar shape','every profile picture, everywhere','hexagon','p','Circle',['Circle','Squircle','Hexagon','Rounded square']],
-   ['outline','Outline','a clean edge around avatars','dashed','t',true],
-   ['ringColour','Story ring colour','story rings in your accent','ring','t',true],
-   ['savePfp','Save profile picture','long-press a profile pic to save it','save','t',true]
+ { id:'avatar', title:'Avatar', desc:'shape, outline, story ring', icon:'user',
+   sub:'Profile picture shape and ring colour, everywhere Tokify can reach them.', rows:[
+   ['shape','Avatar shape','Shape for profile pictures Tokify can reach','hexagon','p','Circle',['Circle','Squircle','Hexagon','Rounded square']],
+   ['outline','Outline','Accent outline around profile pictures','dashed','t',true],
+   ['ringColour','Story ring colour','Story rings in your accent colour','ring','t',true],
+   ['savePfp','Save profile picture','Long-press a profile picture to save it to Photos','save','t',true]
  ]},
- { id:'privacy', title:'Privacy', desc:'app lock, streamer mode', icon:'shield',
+ { id:'privacy', title:'Privacy', desc:'app lock, confirm, switcher', icon:'shield',
    sub:'Keep your account yours, on screen and off.', rows:[
-   ['appLock','App lock','Face ID before Tokify opens','lock','t',false],
-   ['streamer','Streamer mode','hides your name and notifications on screen','video','t',false],
-   ['confirmShare','Confirm share','ask before anything gets shared','share','t',true],
-   ['hideSwitcher','Hide in app switcher','a blank card instead of your feed','switcher','t',false]
+   ['appLock','App lock','Face ID or passcode before the Tokify menu opens','lock','t',false],
+   ['streamer','Streamer mode','Hide your username and notifications on screen','video','t',false],
+   ['confirmShare','Confirm share','Ask before a share goes through','share','t',true],
+   ['hideSwitcher','Hide in app switcher','Blank card in the app switcher instead of your feed','switcher','t',false]
  ]},
- { id:'fun', title:'Fun', desc:'zero gravity, likes, motion', icon:'sparkles', isNew:true,
-   sub:'No reason. Just because it can.', rows:[
-   ['zeroGravity','Zero gravity','the menu falls apart. you were warned','gravity','t',false],
-   ['likeAnim','Like animation','what a double-tap throws on screen','heart','p','Cookie',['Cookie','Burst','Stars','Classic']],
-   ['motionBlur','Motion blur','scrolling smears, in a good way','wind','t',false],
-   ['promotion','ProMotion 120Hz','force 120 frames a second','zap','t',false],
-   ['showClock','Show clock','a little clock pill over the feed','bell','t',false],
-   ['showBattery','Show battery','battery level in the same pill','zap','t',false]
+ { id:'fun', title:'Fun', desc:'zero gravity, likes, overlay', icon:'sparkles', isNew:true,
+   sub:'Optional extras. Off unless you turn them on, except where marked.', rows:[
+   ['zeroGravity','Zero gravity','Menu section cards fall apart. Reset pill brings them back','gravity','t',false],
+   ['likeAnim','Like animation','What a double-tap like throws on screen','heart','p','Cookie',['Cookie','Burst','Stars','Classic']],
+   ['motionBlur','Motion blur','Smear the feed slightly while scrolling','wind','t',false],
+   ['promotion','ProMotion 120Hz','Ask iOS for 120Hz where the screen supports it','zap','t',false],
+   ['showClock','Show clock','Small clock pill over the feed','bell','t',false],
+   ['showBattery','Show battery','Battery level in the same pill as the clock','zap','t',false]
  ]},
- { id:'myname', title:'My name', desc:'name colour, gradient, badge', icon:'abc',
-   sub:'Your name, styled — on your screen, your way.', rows:[
-   ['nameColour','Name colour','the colour your username renders in','droplet','p','Accent',['Accent','White','Pink','Cyan','Gold']],
-   ['gradientName','Gradient name','your name fades through the accent','waves','t',false],
-   ['nameBadge','Name badge','a little Tokify badge by your name','award','t',false]
+ { id:'myname', title:'My name', desc:'colour, gradient, badge', icon:'abc',
+   sub:'Your username style on your screen. Other people do not see this.', rows:[
+   ['nameColour','Name colour','Colour your username renders in, on your screen only','droplet','p','Accent',['Accent','White','Pink','Cyan','Gold']],
+   ['gradientName','Gradient name','Fade your username through the accent colour','waves','t',false],
+   ['nameBadge','Name badge','Small TOKIFY badge next to your username','award','t',false]
  ]},
  { id:'creator', title:'Creator', desc:'hashtags, templates, drafts', icon:'pen', isNew:true,
-   sub:'Posting tools for people who post a lot.', rows:[
-   ['hashtagSets','Hashtag sets','saved sets, one tap to drop in','hash','p','3 sets',['Off','3 sets','8 sets','Unlimited']],
-   ['captionTemplates','Caption templates','start from a caption you wrote once','file','p','2 templates',['Off','2 templates','6 templates']],
-   ['draftNotes','Draft notes','a note on every draft, so future you knows','sticky','t',true],
-   ['draftNotesList','My draft notes','notes for future you, kept in Tokify','sticky','a'],
-   ['uploadReminder','Upload reminder','a nudge when a draft sits too long','bell','t',false]
+   sub:'Posting helpers kept inside Tokify.', rows:[
+   ['hashtagSets','Hashtag sets','Saved hashtag sets for the caption keyboard bar','hash','p','3 sets',['Off','3 sets','8 sets','Unlimited']],
+   ['captionTemplates','Caption templates','Saved caption starters for the keyboard bar','file','p','2 templates',['Off','2 templates','6 templates']],
+   ['draftNotes','Draft notes','Enable notes for drafts, kept inside Tokify','sticky','t',true],
+   ['draftNotesList','My draft notes','Your draft notes. TikTok does not expose its drafts','sticky','a'],
+   ['uploadReminder','Upload reminder','Daily 7pm reminder if you have not posted','bell','t',false]
  ]},
- { id:'font', title:'Font', desc:'family and size', icon:'aa',
-   sub:'The typeface the whole app speaks in.', rows:[
-   ['family','Font family','menus, captions, comments — all of it','aa','p','System',['System','Rounded','Mono','Serif']],
-   ['textSize','Text size','one size up or down, everywhere','type','p','Default',['Small','Default','Large','Extra large']],
-   ['boldCaptions','Bold captions','captions that hold their own on video','bold','t',true]
+ { id:'font', title:'Font', desc:'family, size, bold captions', icon:'aa',
+   sub:'Typeface and text size for TikTok labels Tokify can reach.', rows:[
+   ['family','Font family','Typeface for labels Tokify can reach','aa','p','System',['System','Rounded','Mono','Serif']],
+   ['textSize','Text size','Text size up or down across the app and this menu','type','p','Default',['Small','Default','Large','Extra large']],
+   ['boldCaptions','Bold captions','Make video captions bold','bold','t',true]
  ]},
- { id:'appicon', title:'App icon', desc:'the Home Screen icon', icon:'appicon',
-   sub:'What Tokify looks like before you even open it.', rows:[
-   ['iconStyle','Icon style','the look of the Home Screen icon','appicon','p','Classic',['Classic','Accent','Mono','Inverted']],
-   ['iconShape','Icon shape','squircle, circle, or somewhere between','shape','p','Squircle',['Squircle','Circle','Rounded square']]
+ { id:'appicon', title:'App icon', desc:'Home Screen icon, iOS limits', icon:'appicon',
+   sub:'What iOS allows here is limited. The rows explain exactly what can change.', rows:[
+   ['iconStyle','Icon style','Only alternate icons TikTok itself ships can be used','appicon','p','Classic',['Classic','Accent','Mono','Inverted']],
+   ['iconShape','Icon shape','iOS never lets an app change its icon shape','shape','p','Squircle',['Squircle','Circle','Rounded square']]
  ]},
- { id:'hide', title:'Hide interface', desc:'clean mode, rails, tabs', icon:'eyeOff',
-   sub:'Strip the chrome until it is just the video.', rows:[
-   ['cleanMode','Clean mode','long-press to hide everything at once','sparkles','t',true],
-   ['hideTabs','Hide top tabs','Following / For You, out of the way','capsule','t',false],
-   ['hideRail','Hide right rail','like, comment and share, hidden','rail','t',false],
-   ['hideCaption','Hide caption','no username, no caption, just video','caption','t',false],
-   ['screenshotMode','Screenshot mode','four-finger tap hides everything for a clean shot','eye','t',false],
-   ['startScreenshot','Start screenshot mode','hide it all now, two-finger tap brings it back','eye','a']
+ { id:'hide', title:'Hide interface', desc:'clean mode, rail, tabs, caption', icon:'eyeOff',
+   sub:'Hide parts of the interface until it is just the video.', rows:[
+   ['cleanMode','Clean mode','Two-finger long-press hides all interface at once','sparkles','t',true],
+   ['hideTabs','Hide top tabs','Hide Following / For You at the top','capsule','t',false],
+   ['hideRail','Hide right rail','Hide like, comment and share on the right','rail','t',false],
+   ['hideCaption','Hide caption','Hide username and caption under videos','caption','t',false],
+   ['screenshotMode','Screenshot mode','Four-finger tap hides everything for a clean shot','eye','t',false],
+   ['startScreenshot','Start screenshot mode','Hide everything now. Two-finger tap brings it back','eye','a']
  ]},
- { id:'animations', title:'Animations', desc:'bounce, stagger, motion', icon:'waves',
-   sub:'How things move when you touch them.', rows:[
-   ['buttonBounce','Button bounce','buttons spring back when tapped','bounce','t',true],
-   ['followAnim','Follow animation','the plus becomes a check, with feeling','userPlus','t',true],
-   ['listStagger','List stagger','rows cascade in instead of appearing','list','t',false],
-   ['haptics','Haptic feedback','a tap you can feel on every like and follow','bounce','t',true],
-   ['reduceMotion','Reduce motion','calm everything down','wind','t',false]
+ { id:'animations', title:'Animations', desc:'bounce, stagger, haptics', icon:'waves',
+   sub:'How buttons, lists and taps move and feel.', rows:[
+   ['buttonBounce','Button bounce','Buttons spring back when tapped','bounce','t',true],
+   ['followAnim','Follow animation','Animate the follow plus turning into a check','userPlus','t',true],
+   ['listStagger','List stagger','List rows cascade in instead of appearing at once','list','t',false],
+   ['haptics','Haptic feedback','Vibration feedback on likes, follows and menu taps','bounce','t',true],
+   ['reduceMotion','Reduce motion','Calm animations down across TikTok and this menu','wind','t',false]
  ]},
- { id:'accessibility', title:'Accessibility', desc:'captions, contrast, targets', icon:'access',
+ { id:'accessibility', title:'Accessibility', desc:'captions, contrast, tap size', icon:'access',
    sub:'Easier to read, easier to tap.', rows:[
-   ['captionsAlways','Captions always on','auto captions on every video','cc','t',true],
-   ['highContrast','High contrast text','stronger text over busy video','contrast','t',true],
-   ['bigTargets','Bigger tap targets','taller rows, more room for thumbs','target','t',false]
+   ['captionsAlways','Captions always on','Turn auto captions on where TikTok offers the control','cc','t',true],
+   ['highContrast','High contrast text','Stronger text over busy video','contrast','t',true],
+   ['bigTargets','Bigger tap targets','Taller rows in this menu, more room for thumbs','target','t',false]
  ]},
- { id:'export', title:'Export and import', desc:'settings files and codes', icon:'swap',
-   sub:'Take your setup with you, or send it to a friend.', rows:[
-   ['exportSettings','Export settings','download tokify-settings.json','upload','a'],
-   ['shareCode','Copy share code','one code that carries your whole setup','code','a'],
-   ['importSettings','Import settings','from a file, or a pasted code','download','a'],
-   ['reset','Reset Tokify','every setting back to beta 1 defaults','trash','a']
+ { id:'export', title:'Export and import', desc:'files, share codes, reset', icon:'swap',
+   sub:'Back up your setup, send it to a friend, or start over.', rows:[
+   ['exportSettings','Export settings','Save tokify-settings.json with your whole setup','upload','a'],
+   ['shareCode','Copy share code','Copy one code that carries your whole setup','code','a'],
+   ['importSettings','Import settings','Load settings from a file or a pasted share code','download','a'],
+   ['reset','Reset Tokify','Every setting back to defaults. Asks first','trash','a']
  ]},
- { id:'about', title:'About', desc:"version, what's new", icon:'award',
-   sub:'Tokify 1.0.0, beta 5. Built by Dieu.', rows:[
-   ['whatsNew',"What's new",'the highlights for this version','sparkles','a'],
-   ['version','Version','the build you are running','award','a'],
-   ['replaySetup','Replay setup','see the first-load sheet again','refresh','a'],
-   ['watchStats','Watch stats','your numbers, on this phone only — nothing leaves it','hash','a'],
-   ['diagnostics','Diagnostics','what is actually firing right now','stethoscope','a'],
-   ['resetStats','Reset watch stats','every counter back to zero','trash','a']
+ { id:'about', title:'About', desc:'version, diagnostics, stats', icon:'award',
+   sub:'Version, What\'s New, diagnostics and your on-phone watch stats.', rows:[
+   ['whatsNew','What\'s new','Highlights for this version','sparkles','a'],
+   ['version','Version','The Tokify build you are running','award','a'],
+   ['replaySetup','Replay setup','Show the What\'s New sheet again','refresh','a'],
+   ['watchStats','Watch stats','Videos, time and likes, counted on this phone only','hash','a'],
+   ['diagnostics','Diagnostics','Stage, hooks and what is actually firing right now','stethoscope','a'],
+   ['resetStats','Reset watch stats','Watch counters back to zero. Asks first','trash','a']
  ]}
 ];
 
@@ -961,25 +1009,30 @@ $('searchClear').innerHTML = icon('x', 14, 2.4);
 $('gravityReset').innerHTML = icon('gravity', 19, 2.1) + 'Reset gravity';
 
 /* ================= home ================= */
-var QUICK = [['features.autoScroll','Auto-scroll'],['feed.hideShop','Hide Shop'],['hide.cleanMode','Clean mode'],['privacy.appLock','App lock'],['animations.reduceMotion','Reduce motion']];
+var QUICK = [['presets','Presets','sliders'],['appearance','Appearance','palette'],['diagnostics','Diagnostics','stethoscope'],['whatsNew',"What's new",'sparkles']];
 function renderHero(){
   $('hero').innerHTML =
     '<h1>Make TikTok <span class="a">yours.</span></h1>' +
-    '<p>Accent colours, a cleaner feed, your name in lights. Every setting below is live — tap in and try it.</p>' +
+    '<p>Every setting below is real and saved on this phone. Search, or pick a section.</p>' +
+    '<span class="status-pill">Running &middot; stage 4 of 4</span>' +
     '<div class="hero-stats">' +
       '<div><b class="accent" id="statOn">' + totalOn() + '</b><span>features on</span></div>' +
-      '<div><b>' + SECTIONS.length + '</b><span>sections</span></div>' +
       '<div><b id="statChanged">' + changedCount() + '</b><span>changed</span></div>' +
+      '<div><b>' + SECTIONS.length + '</b><span>sections</span></div>' +
+      '<div><b>' + esc(versionLabel()) + '</b><span>version</span></div>' +
     '</div>' +
     '<div class="quick">' + QUICK.map(function(q){
-      return '<button type="button" class="chip" data-quick="' + q[0] + '" aria-pressed="' + !!state.toggles[q[0]] + '">' + q[1] + '</button>';
+      return '<button type="button" class="chip" data-nav="' + q[0] + '">' + q[1] + '</button>';
     }).join('') + '</div>';
 }
 function pillHTML(sec){
-  if (sec.isNew) return '<span class="pill new">NEW</span>';
+  return sec.isNew ? '<span class="pill new">NEW</span>' : '';
+}
+function cardFoot(sec){
+  var toggles = sec.rows.filter(function(r){ return r[4]==='t'; }).length;
   var n = onCount(sec);
-  if (!sec.rows.some(function(r){ return r[4]==='t'; })) return '';
-  return '<span class="pill count' + (n ? '' : ' zero') + '">' + n + ' on</span>';
+  var text = toggles ? n + ' of ' + toggles + ' on' : sec.rows.length + ' settings';
+  return '<span class="card-foot' + (n ? ' on' : '') + '">' + text + '</span>';
 }
 /* deterministic fall so cards land the same way every time */
 function fallTransform(i){
@@ -996,15 +1049,16 @@ function renderHome(){
   if (query) { renderResults(body); return; }
   var gravity = state.toggles['fun.zeroGravity'];
   body.innerHTML =
+    '<div class="sections-label">SECTIONS &middot; ' + SECTIONS.length + '</div>' +
     '<div class="grid' + (gravity ? ' falling' : '') + '" id="grid">' +
     SECTIONS.map(function(sec, i){
       var style = gravity ? ' style="--fall:' + fallTransform(i) + ';transform:' + fallTransform(i) + ';transition-delay:' + (i * 35) + 'ms"' : '';
       return '<button type="button" class="section-card" data-open="' + sec.id + '"' + style + '>' +
         badge(sec.icon, 47) + pillHTML(sec) +
-        '<h2>' + esc(sec.title) + '</h2><p>' + esc(sec.desc) + '</p></button>';
+        '<h2>' + esc(sec.title) + '</h2><p>' + esc(sec.desc) + '</p>' + cardFoot(sec) + '</button>';
     }).join('') +
     '</div>' +
-    '<div class="home-foot"><b>Tokify 1.0.0</b> &middot; beta 1<br>built by Dieu</div>';
+    '<div class="home-foot"><b>Tokify ' + esc(versionLabel()) + '</b> &middot; built by Dieu<br>Changes apply when you close the menu.</div>';
   $('gravityReset').classList.toggle('show', !!gravity);
 }
 function renderResults(body){
@@ -1015,7 +1069,9 @@ function renderResults(body){
     });
   });
   if (!hits.length) {
-    body.innerHTML = '<div class="empty"><b>Nothing for &ldquo;' + esc(query) + '&rdquo;</b>Try &ldquo;accent&rdquo;, &ldquo;cat&rdquo; or &ldquo;lock&rdquo;.</div>';
+    body.innerHTML = '<div class="empty">' + badge('search', 52) +
+      '<b>Nothing for &ldquo;' + esc(query) + '&rdquo;</b>Try &ldquo;accent&rdquo;, &ldquo;lock&rdquo;, &ldquo;speed&rdquo; or &ldquo;hide&rdquo;.' +
+      '<br><button type="button" data-clear-search>Clear search</button></div>';
     return;
   }
   body.innerHTML =
@@ -1095,7 +1151,7 @@ function previewHTML(){
     '</div>' +
     '<div class="pv-caption"' + (state.toggles['hide.hideCaption'] ? ' style="display:none"' : '') + '>' +
       '<div class="user"><span style="' + nameStyle() + '">@dieu</span>' + (state.toggles['myname.nameBadge'] ? '<span class="tok">TOKIFY</span>' : '') + (state.toggles['features.showDate'] ? '<span class="when">3d ago</span>' : '') + '</div>' +
-      '<div class="cap" style="font-size:' + capSize + 'px;font-weight:' + (state.toggles['font.boldCaptions'] ? 700 : 400) + (state.toggles['accessibility.highContrast'] ? ';text-shadow:0 0 3px #000,0 1px 8px #000' : '') + '">beta 1 is here. accent colours, clean mode, and exact like counts <span class="tag">#tokify</span> <span class="tag">#fyp</span></div>' +
+      '<div class="cap" style="font-size:' + capSize + 'px;font-weight:' + (state.toggles['font.boldCaptions'] ? 700 : 400) + (state.toggles['accessibility.highContrast'] ? ';text-shadow:0 0 3px #000,0 1px 8px #000' : '') + '">' + esc(versionLabel()) + ' is here. every setting, redone <span class="tag">#tokify</span> <span class="tag">#fyp</span></div>' +
       '<div class="song">' + icon('note', 14, 2) + '<span>No One Noticed &middot; The Mar&iacute;as</span></div>' +
     '</div>' +
     (state.toggles['features.progressBar'] ? '<div class="pv-progress"><i></i></div>' : '') +
@@ -1169,12 +1225,26 @@ function openSection(id){
       previewHTML() + appearancePanels();
   }
   if (['features','fun','hide','avatar','myname','font'].indexOf(id) > -1) extra = previewHTML();
+  if (id === 'presets') {
+    extra = '<div class="restart" id="restartBanner">' + badge('refresh', 40) +
+      '<div class="txt"><b>Restart Tokify to apply?</b><span>Some of this needs a fresh start.</span></div>' +
+      '<div class="acts"><button type="button" class="btn-soft" data-restart="later">Later</button>' +
+      '<button type="button" class="btn-solid" data-restart="now">Restart now</button></div></div>';
+  }
+  if (id === 'appicon') {
+    extra = '<div class="panel"><div class="panel-head"><h3>Heads up</h3></div>' +
+      '<div class="hint">Blocked by iOS, not by Tokify. iOS only allows alternate icons the app bundle already ships, and the icon shape can never change.</div></div>';
+  }
+  var toggles = sec.rows.filter(function(r){ return r[4]==='t'; }).length;
+  var countText = toggles ? onCount(sec) + ' of ' + toggles + ' on' : sec.rows.length + ' settings';
   pageInner.innerHTML =
     '<button type="button" class="back" data-back>' + icon('chevL', 20, 2.4) + 'Tokify</button>' +
-    '<div class="page-head">' + badge(sec.icon, 58) + '<span class="page-index">' + (idx + 1) + ' / ' + SECTIONS.length + '</span>' +
-    '<h1>' + esc(sec.title) + '</h1><p>' + esc(sec.sub) + '</p></div>' +
+    '<div class="page-head">' + badge(sec.icon, 56) +
+    '<div class="page-head-text"><h1>' + esc(sec.title) + '</h1><p>' + esc(sec.sub) + '</p>' +
+    '<span class="page-index">' + countText + ' &middot; ' + (idx + 1) + ' / ' + SECTIONS.length + '</span></div></div>' +
     extra +
     '<div class="group">' + sec.rows.map(function(r){ return rowHTML(sec, r, false); }).join('') + '</div>' +
+    '<div class="page-note">Changes save right away and apply when you close the menu.</div>' +
     '<div class="done-wrap"><button type="button" class="done" data-back>Done</button></div>';
   $('pageScroll').scrollTop = 0;
   page.classList.add('open');
@@ -1233,7 +1303,7 @@ function pickerSheet(key){
       var sel = state.values[key] === opt;
       return '<button type="button" class="opt" data-pick="' + key + '" data-pick-value="' + esc(opt) + '">' +
         '<span class="txt"><span class="t">' + esc(opt) + '</span>' +
-        (opt === r[5] ? '<span class="d" style="display:block">beta 1 default</span>' : '') + '</span>' +
+        (opt === r[5] ? '<span class="d" style="display:block">Default</span>' : '') + '</span>' +
         seal(sel) + '</button>';
     }).join('') + '</div>' +
     '<button type="button" class="big-btn ghost" data-close-sheet>Cancel</button>');
@@ -1260,9 +1330,76 @@ function maybeShowWhatsNew(){
   if (seen !== VERSION && CHANGELOG[VERSION]) whatsNew();
 }
 
+/* ================= theme packs + extra sheets ================= */
+var THEMES = {
+  'Mint':      { bg:'#090c0a', card:'#161b17', card2:'#1b211c', text:'#f2f5f2', muted:'#9dab9f', faint:'#748174', ink:'#0d1a10', accent:'#8fe3a8', accentName:'Mint', saturation:100 },
+  'Larpz Pink':{ bg:'#0d070a', card:'#1b1016', card2:'#24141d', text:'#f7eef3', muted:'#b79aa8', faint:'#8a7180', ink:'#1a0a12', accent:'#ff6fb5', accentName:'Larpz Pink', saturation:115 },
+  'Midnight':  { bg:'#05070d', card:'#0e1320', card2:'#141b2c', text:'#eef2f8', muted:'#9aa7bd', faint:'#6d7a90', ink:'#0a1120', accent:'#7aa2ff', accentName:'Midnight', saturation:90 },
+  'Sunset':    { bg:'#120906', card:'#20120c', card2:'#2a1810', text:'#f8f0ea', muted:'#bfa294', faint:'#8f7466', ink:'#1d0f08', accent:'#ff9a5c', accentName:'Sunset', saturation:125 },
+  'Mono':      { bg:'#0a0a0a', card:'#171717', card2:'#1f1f1f', text:'#f4f4f4', muted:'#a8a8a8', faint:'#7a7a7a', ink:'#111111', accent:'#f4f6f4', accentName:'White', saturation:0 }
+};
+function applyThemeVars(name){
+  var th = THEMES[name] || THEMES.Mint;
+  phone.style.setProperty('--bg', th.bg);
+  phone.style.setProperty('--card', th.card);
+  phone.style.setProperty('--card-2', th.card2);
+  phone.style.setProperty('--text', th.text);
+  phone.style.setProperty('--muted', th.muted);
+  phone.style.setProperty('--faint', th.faint);
+  phone.style.setProperty('--accent-ink', th.ink);
+}
+function diagnosticsSheet(){
+  var lines = ['Tokify ' + versionLabel(), 'stage 4/4', 'safe mode: off',
+    'features on: ' + totalOn(), 'changed: ' + changedCount(),
+    'theme: ' + state.values['appearance.themePack'], 'accent: ' + state.accent];
+  openSheet('<h2>Diagnostics</h2><p class="sheet-sub">What is actually firing right now. Screenshot this or copy it if something is not working.</p>' +
+    '<div class="code-box">' + lines.map(esc).join('<br>') + '</div>' +
+    '<button type="button" class="big-btn" data-copy-diag>Copy diagnostics</button>' +
+    '<button type="button" class="big-btn ghost" data-close-sheet>Done</button>');
+  sheet.querySelector('[data-copy-diag]').addEventListener('click', function(){
+    if (navigator.clipboard) navigator.clipboard.writeText(lines.join('\n'));
+    toast('Diagnostics copied');
+  });
+}
+function textEditorSheet(title, sub, storeKey, placeholder){
+  var saved = '';
+  try { saved = localStorage.getItem(storeKey) || ''; } catch(e){}
+  openSheet('<h2>' + esc(title) + '</h2><p class="sheet-sub">' + esc(sub) + '</p>' +
+    '<textarea id="editorText" placeholder="' + esc(placeholder) + '" aria-label="' + esc(title) + '">' + esc(saved) + '</textarea>' +
+    '<button type="button" class="big-btn" data-save-editor>Save</button>' +
+    '<button type="button" class="big-btn ghost" data-close-sheet>Cancel</button>');
+  sheet.querySelector('[data-save-editor]').addEventListener('click', function(){
+    try { localStorage.setItem(storeKey, $('editorText').value); } catch(e){}
+    closeSheet(); toast('Saved');
+    if (currentSection) openSection(currentSection); else renderHome();
+  });
+}
+function confirmSheet(title, sub, actionLabel, doneLabel){
+  openSheet('<h2>' + esc(title) + '</h2><p class="sheet-sub">' + esc(sub) + '</p>' +
+    '<button type="button" class="big-btn danger" data-confirm-yes>' + esc(actionLabel) + '</button>' +
+    '<button type="button" class="big-btn ghost" data-close-sheet>Keep it</button>');
+  sheet.querySelector('[data-confirm-yes]').addEventListener('click', function(){
+    closeSheet(); toast(doneLabel);
+  });
+}
+function customAccentSheet(){
+  openSheet('<h2>Custom accent</h2><p class="sheet-sub">Any hex colour. It overrides the theme pack accent until you reapply a pack.</p>' +
+    '<textarea id="hexText" placeholder="#ff6fb5" aria-label="Hex colour" style="min-height:54px">' + esc(state.accent) + '</textarea>' +
+    '<button type="button" class="big-btn" data-apply-hex>Apply accent</button>' +
+    '<button type="button" class="big-btn ghost" data-close-sheet>Cancel</button>');
+  sheet.querySelector('[data-apply-hex]').addEventListener('click', function(){
+    var hex = $('hexText').value.trim().toLowerCase();
+    if (hex[0] !== '#') hex = '#' + hex;
+    if (!/^#[0-9a-f]{6}$/.test(hex)) { toast('Use 6 hex digits, like #ff6fb5'); return; }
+    state.accent = hex; state.accentName = hex;
+    syncChrome(); closeSheet(); toast('Accent ' + hex);
+    if (currentSection) { openSection(currentSection); showRestart(); } else renderHome();
+  });
+}
+
 /* ================= export / import / reset ================= */
 function settingsPayload(){
-  return { app:'Tokify', version:'1.0.0', beta:1, accent:state.accent, accentName:state.accentName,
+  return { app:'Tokify', version:VERSION, beta:10, accent:state.accent, accentName:state.accentName,
            saturation:state.saturation, toggles:state.toggles, values:state.values };
 }
 function applyPayload(p){
@@ -1336,7 +1473,7 @@ function importSheet(){
   });
 }
 function resetSheet(){
-  openSheet('<h2>Reset Tokify?</h2><p class="sheet-sub">Every toggle, accent and picker goes back to beta 1 defaults. Export first if you want this setup back.</p>' +
+  openSheet('<h2>Reset Tokify?</h2><p class="sheet-sub">Every toggle, accent and picker goes back to the defaults. Export first if you want this setup back.</p>' +
     '<button type="button" class="big-btn danger" data-do-reset>Reset everything</button>' +
     '<button type="button" class="big-btn ghost" data-close-sheet>Keep my settings</button>');
   sheet.querySelector('[data-do-reset]').addEventListener('click', function(){
@@ -1353,6 +1490,7 @@ function saveState(){
 }
 function syncChrome(){
   saveState();
+  applyThemeVars(state.values['appearance.themePack']);
   phone.style.setProperty('--accent', state.accent);
   screenEl.classList.toggle('big-targets', !!state.toggles['accessibility.bigTargets']);
   screenEl.classList.toggle('reduce-motion', !!state.toggles['animations.reduceMotion']);
@@ -1407,18 +1545,26 @@ function setToggle(key, btn){
 screenEl.addEventListener('click', function(e){
   var el;
   if ((el = e.target.closest('[data-open]'))) { openSection(el.getAttribute('data-open')); return; }
-  if ((el = e.target.closest('[data-quick]'))) {
-    var qk = el.getAttribute('data-quick');
-    state.toggles[qk] = !state.toggles[qk];
-    syncChrome(); renderHome();
+  if ((el = e.target.closest('[data-nav]'))) {
+    var nav = el.getAttribute('data-nav');
+    if (nav === 'diagnostics') diagnosticsSheet();
+    else if (nav === 'whatsNew') whatsNew();
+    else openSection(nav);
     return;
   }
+  if (e.target.closest('[data-clear-search]')) { $('searchClear').click(); return; }
+  if (e.target.closest('[data-home-done]')) { toast('Settings apply when you close the menu'); return; }
   if (e.target.closest('[data-back]')) { closeSection(); return; }
   if ((el = e.target.closest('[data-toggle]'))) { setToggle(el.getAttribute('data-toggle'), el); return; }
   if ((el = e.target.closest('[data-picker]'))) { pickerSheet(el.getAttribute('data-picker')); return; }
   if ((el = e.target.closest('[data-pick]'))) {
     var key = el.getAttribute('data-pick'), val = el.getAttribute('data-pick-value');
     state.values[key] = val;
+    if (key === 'appearance.themePack' && THEMES[val]) {
+      state.accent = THEMES[val].accent;
+      state.accentName = THEMES[val].accentName;
+      state.saturation = THEMES[val].saturation;
+    }
     closeSheet(); syncChrome();
     var f = findRow(key);
     toast(f.row[1] + ': ' + val);
@@ -1438,6 +1584,17 @@ screenEl.addEventListener('click', function(e){
     else if (k === 'export.reset') resetSheet();
     else if (k === 'about.whatsNew' || k === 'about.replaySetup') whatsNew();
     else if (k === 'about.version') toast('Tokify ' + versionLabel());
+    else if (k === 'about.diagnostics') diagnosticsSheet();
+    else if (k === 'appearance.customAccent') customAccentSheet();
+    else if (k === 'feed.keywordList') textEditorSheet('Keyword list', 'One word per line, or comma separated. Empty list filters nothing.', 'tokify.keywords', 'spoiler, jumpscare');
+    else if (k === 'creator.draftNotesList') textEditorSheet('My draft notes', 'Kept in Tokify for future you.', 'tokify.draftNotesList', 'Draft idea: ...');
+    else if (k === 'feed.commentKeywords') textEditorSheet('Highlight comments', 'Comments matching light up in your accent.', 'tokify.commentKeywords', 'tokify, tutorial');
+    else if (k === 'feed.commentHideWords') textEditorSheet('Hide comments with', 'Comments matching are blanked out.', 'tokify.commentHideWords', 'spam, crypto');
+    else if (k === 'feed.blockedCreators') textEditorSheet('Creator blocklist', 'Their videos never show in your feed.', 'tokify.blockedCreators', 'someuser, anotheruser');
+    else if (k === 'playback.clearSpeedMemory') confirmSheet('Clear speed memory?', 'Every remembered creator speed is forgotten.', 'Clear speed memory', 'Speed memory cleared');
+    else if (k === 'about.resetStats') confirmSheet('Reset watch stats?', 'Videos, time, likes and longest session go back to zero.', 'Reset stats', 'Watch stats reset');
+    else if (k === 'about.watchStats') openSheet('<h2>Watch stats</h2><p class="sheet-sub">Counted on this phone only. Nothing is uploaded.</p><div class="group"><div class="opt"><span class="txt"><span class="t">Videos watched</span></span><span class="val"><span>0</span></span></div></div><button type="button" class="big-btn" data-close-sheet>Done</button>');
+    else if (k === 'features.bookmarks') openSheet('<h2>Bookmarks</h2><p class="sheet-sub">Nothing saved yet. Turn on Features &gt; Bookmark button and tap the chip on a video.</p><button type="button" class="big-btn ghost" data-close-sheet>Done</button>');
     else { var f2 = findRow(k); toast(f2 ? f2.row[1] : 'Tokify'); }
     return;
   }
@@ -1459,7 +1616,7 @@ screenEl.addEventListener('click', function(e){
     } else {
       var splash = $('splash');
       splash.innerHTML = '<div><div class="logo-tile">' + logoSVG(46) + '</div>' +
-        '<div class="s-name">Tokify</div><div class="s-sub">version 1.0.0 &middot; beta 1</div></div>';
+        '<div class="s-name">Tokify</div><div class="s-sub">version ' + esc(versionLabel()) + '</div></div>';
       splash.classList.add('show');
       setTimeout(function(){
         splash.classList.remove('show');
@@ -1494,6 +1651,8 @@ screenEl.addEventListener('click', function(e){
   if (e.target.closest('[data-close-sheet]')) { closeSheet(); return; }
 });
 
+$('betaPill').textContent = 'BETA ' + versionParts(VERSION).beta;
+$('appSub').textContent = 'Mod settings · ' + versionLabel();
 $('betaPill').addEventListener('click', function(){ whatsNew(); });
 $('gravityReset').addEventListener('click', function(){
   state.toggles['fun.zeroGravity'] = false;
