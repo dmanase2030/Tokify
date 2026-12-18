@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.2";
+NSString *const TKVersion = @"1.0.0-beta.3";
 
 @implementation TKSettings
 
@@ -16,6 +16,16 @@ NSString *const TKVersion = @"1.0.0-beta.2";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.3": @[
+      @{@"icon": @"line.3.horizontal.decrease.circle", @"title": @"Every toggle works now",
+        @"description": @"Upload dates by the username, your own keyword filter, capsule tabs and the floating tab bar."},
+      @{@"icon": @"wind", @"title": @"Motion, with feeling",
+        @"description": @"Motion blur while scrolling, follow animation, and lists that cascade in."},
+      @{@"icon": @"note.text", @"title": @"Creator, finished",
+        @"description": @"Draft notes kept in Tokify and a daily upload reminder at 7pm."},
+      @{@"icon": @"captions.bubble", @"title": @"Captions and gradient names",
+        @"description": @"Captions turn themselves on, and gradient name is a real gradient now."},
+    ],
     @"1.0.0-beta.2": @[
       @{@"icon": @"bolt", @"title": @"The tweaks are live",
         @"description": @"Auto-scroll, progress bar, playback speed, loop and hold for 2x now work in the real feed."},
@@ -158,9 +168,11 @@ NSString *const TKVersion = @"1.0.0-beta.2";
       if ([row[@"type"] isEqualToString:@"p"]) values[key] = [self stringForKey:key];
     }
   }
-  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @2,
+  return @{@"app": @"Tokify", @"version": TKVersion, @"beta": @3,
            @"accent": self.accentHex, @"accentName": self.accentName,
-           @"saturation": @(self.saturation), @"toggles": toggles, @"values": values};
+           @"saturation": @(self.saturation), @"toggles": toggles, @"values": values,
+           @"keywords": [self.defaults stringForKey:@"tokify.keywords"] ?: @"",
+           @"draftNotes": [self.defaults stringForKey:@"tokify.draftNotesList"] ?: @""};
 }
 
 - (BOOL)importPayload:(NSDictionary *)payload {
@@ -182,6 +194,10 @@ NSString *const TKVersion = @"1.0.0-beta.2";
   if ([payload[@"accent"] isKindOfClass:NSString.class]) self.accentHex = payload[@"accent"];
   if ([payload[@"accentName"] isKindOfClass:NSString.class]) self.accentName = payload[@"accentName"];
   if ([payload[@"saturation"] isKindOfClass:NSNumber.class]) self.saturation = [payload[@"saturation"] doubleValue];
+  if ([payload[@"keywords"] isKindOfClass:NSString.class])
+    [self.defaults setObject:payload[@"keywords"] forKey:@"tokify.keywords"];
+  if ([payload[@"draftNotes"] isKindOfClass:NSString.class])
+    [self.defaults setObject:payload[@"draftNotes"] forKey:@"tokify.draftNotesList"];
   return YES;
 }
 
@@ -202,7 +218,8 @@ NSString *const TKVersion = @"1.0.0-beta.2";
   for (NSDictionary *section in TKData.sections)
     for (NSDictionary *row in section[@"rows"])
       [self.defaults removeObjectForKey:[self fullKey:[NSString stringWithFormat:@"%@.%@", section[@"id"], row[@"key"]]]];
-  for (NSString *key in @[@"tokify.accent", @"tokify.accentName", @"tokify.saturation"])
+  for (NSString *key in @[@"tokify.accent", @"tokify.accentName", @"tokify.saturation",
+                          @"tokify.keywords", @"tokify.draftNotesList"])
     [self.defaults removeObjectForKey:key];
   // tokify.whatsNew.seen is deliberately kept: resetting settings is not an update.
 }

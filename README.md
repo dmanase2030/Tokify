@@ -2,7 +2,7 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 2**, built by Dieu.
+request. Version **1.0.0 beta 3**, built by Dieu.
 
 The menu matches the approved mockup in `docs/mockup.html` — dark green-black,
 mint accent, scalloped icon badges, 2-column section cards, seal toggles,
@@ -31,7 +31,7 @@ the same version. Replay it anytime from the BETA pill or About > What's new
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.2.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.3.ipa` as the build artifact.
 
 ### Locally
 
@@ -39,7 +39,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.2.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.3.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
@@ -49,18 +49,19 @@ Sign and install the built IPA with Feather, SideStore, or AltStore, the
 same way as any sideloaded app. On a jailbroken phone, install the `.deb`
 from `make package` instead.
 
-## Beta 2: what is wired, what is stored-only
+## Beta 3: what is wired, what is blocked
 
-Honest list. Beta 2 wires the TikTok-internal features through defensive
+Honest list. Beta 2 wired the TikTok-internal features through defensive
 runtime discovery (`tweak/Sources/TKFeatures.m`): guarded swizzles and
 hierarchy scans that silently no-op when a class, label, or view is
 absent, so a TikTok update can disable a feature but never crash the app.
-Nothing below was compile- or device-verified before this release — the
-first real test is the Codemagic build on Dieu's phone, and anything that
-does not fire there gets fixed from what the device shows.
+Beta 3 wires everything beta 2 left stored-only. Nothing below was
+compile- or device-verified before this release — the first real test is
+the Codemagic build on Dieu's phone, and anything that does not fire
+there gets fixed from what the device shows.
 
-**Wired in beta 2** (on top of everything from beta 1: menu, What's New,
-export/import, app lock, privacy cover, sleep timer)
+**Wired** (menu, What's New, export/import, app lock, privacy cover and
+sleep timer from beta 1; the beta 2 list below; beta 3 additions marked)
 
 - Playback: speed (0.5x-2x, kept across videos), loop, hold for 2x,
   start muted, double-tap side seek (+/-10s, TikTok's like still fires),
@@ -71,6 +72,19 @@ export/import, app lock, privacy cover, sleep timer)
   filter + top-bar entry), hide suggested-account cards, translucent
   comments, comment text size, default tab (Following / For You /
   Profile), disable pull-to-refresh
+- Keyword filter (beta 3): your own word list in Feed > Keyword list,
+  capped by the picker (3 words / 10 words / Custom list); videos whose
+  caption or author matches are filtered out of the feed models. Empty
+  list filters nothing
+- Show upload date (beta 3): createTime learned from feed models, shown
+  as "3d ago" by the username only when author + caption map to exactly
+  one date, so a wrong date is never shown; stripped when turned off
+- Capsule feed tabs, new tab bar, adaptive interface (beta 3): the real
+  top tabs get a floating pill background, the real tab bar gets the
+  floating rounded blur look with accent tint, and adaptive tints both
+  from the accent and dark/light mode. Originals are stored and restored
+  when turned off; the bar is restyled in place, never moved, so layout
+  and hit areas stay put
 - Hide interface: right rail, caption, top tabs, button opacity, clean
   mode on two-finger long-press (also hides the floating button)
 - Confirm like / follow / share (button taps; double-tap like is not
@@ -83,31 +97,39 @@ export/import, app lock, privacy cover, sleep timer)
 - Avatar shape (circle / squircle / hexagon / rounded square), outline,
   accent story ring, save profile picture by long-press (only where
   TikTok already declares photo-add permission)
-- My name colour and Tokify badge on the username in the feed
-  (gradient renders as the accent colour for now)
+- My name colour, Tokify badge, and a real gradient name (beta 3:
+  accent-to-cyan-to-pink pattern text, regenerated at label size)
 - Font family (system / rounded / mono / serif), text size, bold
   captions — TikTok's labels only, never the Tokify menu
 - Creator: hashtag sets and caption templates on the keyboard bar of
   caption editors (preset sets, editable after insertion)
+- Draft notes (beta 3): a notes list in Creator > My draft notes, kept
+  in Tokify and included in export/share codes. TikTok does not expose
+  its drafts, so notes live in Tokify, not on the drafts themselves
+- Upload reminder (beta 3): a daily local notification at 19:00.
+  Permission is requested only when the toggle is turned on; turning it
+  off cancels the reminder
+- Motion blur (beta 3): a low-alpha blur over the feed while it scrolls
+  fast, fading out as it settles; off under Reduce motion
+- Follow animation (beta 3): spring scale + accent glow on follow taps,
+  without blocking the follow; runs after confirm-follow if that is on
+- List stagger (beta 3): table/collection cells fade and slide in on
+  first appearance (full-screen feed cells excluded)
+- Captions always on (beta 3, defensive): if a caption/subtitle control
+  is discoverable and its label says captions are off, Tokify taps it
+  once per video. It never taps a control that looks on, and never
+  guesses at TikTok's internal caption defaults
 - Like animation (cookie / burst / stars), button bounce, haptics off,
   reduce motion, ProMotion 120Hz display-link request, high contrast
   text over video, streamer mode also hides the username
 
-**Still stored-only in beta 2** (toggle saves; reason named)
+**Blocked, honestly** (the row stays, and the menu says why)
 
-- Show upload date: the date is in the model, but mapping it to the
-  on-screen username reliably needs on-device inspection
-- Keyword filter: no word-list editor in the menu yet, so there is
-  nothing to filter with
-- Capsule feed tabs, new tab bar, adaptive interface: layout work that
-  needs the real tab bar in hand
-- Motion blur, follow animation, list stagger: need TikTok's own
-  animation hooks
-- Draft notes, upload reminder: no safe access to TikTok's drafts yet
 - App icon style/shape: iOS only allows alternate icons the app bundle
-  already ships, and the shape cannot change
-- Captions always on: TikTok's caption toggle is internal; guessing at
-  it could turn captions off instead
+  already ships, and the shape can never change. Tokify lists whatever
+  alternate icons TikTok's bundle declares and switches to them; if it
+  declares none, the row opens a note saying so instead of silently
+  doing nothing
 
 ## Out of scope, on purpose
 

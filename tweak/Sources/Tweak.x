@@ -4,7 +4,7 @@
 #import "TKFeatures.h"
 #import "TKSettings.h"
 
-// Tokify entry point. Clean-built: no third-party tweak code. Beta 2 wires
+// Tokify entry point. Clean-built: no third-party tweak code. Beta 3 wires
 // the TikTok-internal features through TKFeatures (defensive runtime
 // discovery, silent no-op when a target is absent); see README for the
 // honest wired vs stored-only list.

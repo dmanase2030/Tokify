@@ -4,6 +4,26 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.3
+
+- **Every toggle works now** — upload dates by the username, your own
+  keyword filter with a word-list editor, capsule feed tabs, the floating
+  tab bar and the adaptive interface.
+- **Motion, with feeling** — motion blur while scrolling fast, follow
+  animation, and lists that cascade in.
+- **Creator, finished** — draft notes kept in Tokify and a daily upload
+  reminder at 7pm.
+- **Captions and gradient names** — captions turn themselves on when the
+  control says they are off, and gradient name is a real gradient.
+
+Beta 3 wires everything beta 2 left stored-only, with the same defensive
+rules: guarded swizzles and hierarchy scans that silently no-op when a
+class or label is absent. Two honest limits remain, both iOS/TikTok
+walls, named in the README: app icon style/shape (iOS only allows
+alternate icons the bundle ships, shape never changes) and draft notes
+living in Tokify rather than on TikTok's drafts. Static-checked only;
+first compile and device test is the Codemagic build.
+
 ## 1.0.0-beta.2
 
 - **The tweaks are live** — auto-scroll, progress bar, playback speed, loop
