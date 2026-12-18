@@ -26,6 +26,12 @@ static UIFont *TKFont(CGFloat size, UIFontWeight weight) {
                 : [sizeName isEqualToString:@"Large"] ? 1.1
                 : [sizeName isEqualToString:@"Extra large"] ? 1.22 : 1;
   size *= scale;
+  UIFont *bundled = [TKSettings bundledFontForFamily:family
+                                                 size:size
+                                                 bold:weight >= UIFontWeightSemibold];
+  if (bundled)
+    return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody]
+        scaledFontForFont:bundled maximumPointSize:size * 1.55];
   if ([family isEqualToString:@"Rounded"]) {
     UIFontDescriptor *d = [[UIFont systemFontOfSize:size weight:weight].fontDescriptor
         fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
@@ -723,6 +729,7 @@ static UIView *TKLogoTile(CGFloat size) {
 @property (nonatomic, strong) UITextField *searchField;
 @property (nonatomic, strong) UIButton *searchClear;
 @property (nonatomic, strong) UIButton *gravityReset;
+@property (nonatomic) BOOL pickingFont;
 @property (nonatomic, strong, readonly, nullable) NSDictionary *section;
 @end
 
@@ -1778,7 +1785,12 @@ static UIView *TKLogoTile(CGFloat size) {
   [sheet loadViewIfNeeded];
   [sheet addTitle:row[@"title"] subtitle:row[@"desc"]];
   NSMutableArray *rows = [NSMutableArray array];
-  for (NSString *option in row[@"options"]) {
+  NSArray *options = row[@"options"];
+  if ([key isEqualToString:@"font.family"] &&
+      TKSettings.customFontFamilies.count)
+    options = [options arrayByAddingObjectsFromArray:
+        TKSettings.customFontFamilies];
+  for (NSString *option in options) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.accessibilityIdentifier = option;
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:56].active = YES;
@@ -1794,6 +1806,33 @@ static UIView *TKLogoTile(CGFloat size) {
     UILabel *optionLabel = TKLabel(option, 15.5, UIFontWeightBold, TKText());
     optionLabel.numberOfLines = 2;
     NSMutableArray *texts = [NSMutableArray arrayWithObject:optionLabel];
+    if ([key isEqualToString:@"font.family"]) {
+      // Preview each family in its own typeface, TikTok-style sample.
+      UIFont *preview = [TKSettings bundledFontForFamily:option
+                                                    size:17 bold:NO];
+      if (!preview && [option isEqualToString:@"Rounded"]) {
+        UIFontDescriptor *d = [[UIFont systemFontOfSize:17].fontDescriptor
+            fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+        if (d) preview = [UIFont fontWithDescriptor:d size:17];
+      } else if (!preview && [option isEqualToString:@"Mono"]) {
+        preview = [UIFont monospacedSystemFontOfSize:17
+                                              weight:UIFontWeightRegular];
+      } else if (!preview && [option isEqualToString:@"Serif"]) {
+        UIFontDescriptor *d = [[UIFont systemFontOfSize:17].fontDescriptor
+            fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif];
+        if (d) preview = [UIFont fontWithDescriptor:d size:17];
+      }
+      UILabel *sample = TKLabel(@"@dieu  No One Noticed #fyp", 17,
+                                UIFontWeightRegular, TKMuted());
+      if (preview) sample.font = preview;
+      sample.numberOfLines = 1;
+      [texts addObject:sample];
+    }
+    if ([key isEqualToString:@"appearance.themePack"]) {
+      UILabel *sample = TKLabel(@"Tab bar · Following · For You · rail",
+                                13, UIFontWeightSemibold, TKAccent());
+      [texts addObject:sample];
+    }
     if ([option isEqualToString:row[@"default"]])
       [texts addObject:TKLabel(@"Default", 12.5, UIFontWeightRegular, TKMuted())];
     UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:texts];
@@ -1929,6 +1968,16 @@ static UIView *TKLogoTile(CGFloat size) {
       if (appearanceChanged) [self showRestartBanner];
       [self toast:[NSString stringWithFormat:@"%@ applied", row[@"title"]]];
     }
+  } else if ([key isEqualToString:@"font.uploadFont"]) {
+    self.pickingFont = YES;
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc]
+            initForOpeningContentTypes:@[UTTypeFont]];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = YES;
+    [self presentViewController:picker animated:YES completion:nil];
+  } else if ([key isEqualToString:@"font.manageFonts"]) {
+    [self manageFontsSheet];
   } else if ([key isEqualToString:@"features.bookmarks"]) {
     [self bookmarksSheet];
   } else if ([key isEqualToString:@"feed.commentKeywords"]) {
@@ -2533,8 +2582,89 @@ static UIView *TKLogoTile(CGFloat size) {
   picker.delegate = self;
   [self.presentedViewController presentViewController:picker animated:YES completion:nil];
 }
+- (void)manageFontsSheet {
+  TKSheetViewController *sheet = [TKSheetViewController new];
+  [sheet loadViewIfNeeded];
+  [sheet addTitle:@"My uploaded fonts"
+      subtitle:@"Fonts you added from Files. Deleting one removes "
+               @"its files from Tokify."];
+  NSArray<NSString *> *families = TKSettings.customFontFamilies;
+  if (!families.count) {
+    [sheet.stack addArrangedSubview:TKLabel(
+        @"No uploaded fonts yet. Use Upload font to add a .ttf or .otf.",
+        14, UIFontWeightRegular, TKMuted())];
+  }
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSString *family in families) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.accessibilityIdentifier = family;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:56].active = YES;
+    [button addTarget:self action:@selector(deleteFontTapped:)
+        forControlEvents:UIControlEventTouchUpInside];
+    UILabel *name = TKLabel(family, 16, UIFontWeightBold, TKText());
+    UIFont *preview = [TKSettings bundledFontForFamily:family
+                                                  size:16 bold:NO];
+    if (preview) name.font = preview;
+    UILabel *del = TKLabel(@"Delete", 13, UIFontWeightBold,
+                           [TKSettings colorFromHex:@"#ff8a7a"]);
+    UIStackView *inner = [[UIStackView alloc]
+        initWithArrangedSubviews:@[name, del]];
+    inner.spacing = 12;
+    inner.alignment = UIStackViewAlignmentCenter;
+    inner.userInteractionEnabled = NO;
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [button addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+      [inner.topAnchor constraintEqualToAnchor:button.topAnchor constant:10],
+      [inner.bottomAnchor constraintEqualToAnchor:button.bottomAnchor constant:-10],
+      [inner.leadingAnchor constraintEqualToAnchor:button.leadingAnchor constant:12],
+      [inner.trailingAnchor constraintEqualToAnchor:button.trailingAnchor constant:-12],
+    ]];
+    [rows addObject:button];
+  }
+  if (rows.count) [sheet addGroup:rows];
+  UIButton *done = [sheet bigButton:@"Done" style:1];
+  [done addTarget:self action:@selector(dismissSheet)
+      forControlEvents:UIControlEventTouchUpInside];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)deleteFontTapped:(UIButton *)sender {
+  NSString *family = sender.accessibilityIdentifier;
+  BOOL removed = [TKSettings deleteCustomFontFamily:family];
+  if (removed &&
+      [[TKSettings.shared stringForKey:@"font.family"]
+          isEqualToString:family])
+    [TKSettings.shared setString:@"System" forKey:@"font.family"];
+  [self dismissViewControllerAnimated:YES completion:^{
+    [self rebuild];
+    [self toast:removed
+        ? [NSString stringWithFormat:@"%@ deleted", family]
+        : @"Could not delete that font"];
+  }];
+}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+  if (self.pickingFont) {
+    self.pickingFont = NO;
+    NSMutableArray<NSString *> *added = [NSMutableArray array];
+    for (NSURL *url in urls) {
+      BOOL scoped = [url startAccessingSecurityScopedResource];
+      NSString *family = [TKSettings installCustomFontAtURL:url];
+      if (scoped) [url stopAccessingSecurityScopedResource];
+      if (family && ![added containsObject:family]) [added addObject:family];
+    }
+    if (added.count)
+      [TKSettings.shared setString:added.firstObject forKey:@"font.family"];
+    [self dismissViewControllerAnimated:YES completion:^{
+      [self rebuild];
+      [self toast:added.count
+          ? [NSString stringWithFormat:@"Font added: %@. It is selected — "
+              @"close the menu to see it in TikTok",
+              [added componentsJoinedByString:@", "]]
+          : @"That file is not a usable .ttf/.otf font (10MB max)"];
+    }];
+    return;
+  }
   NSURL *url = urls.firstObject;
   if (!url) return;
   BOOL scoped = [url startAccessingSecurityScopedResource];
