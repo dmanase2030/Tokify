@@ -10,6 +10,23 @@
 // ---------------------------------------------------------------- settings
 
 static BOOL TKOn(NSString *key) { return [TKSettings.shared boolForKey:key]; }
+
+// Launch safety (beta 5 crash fix): nothing Tokify does at launch may
+// take TikTok down. Every install step and hot-path hook is wrapped so
+// an exception is logged and swallowed, and view-hierarchy surgery
+// waits until the app has been active for a couple of seconds (the
+// splash screen is not the time to remove tab bar controllers).
+static NSTimeInterval TKFirstActiveTime;
+static BOOL TKLaunchSettled(void) {
+  return TKFirstActiveTime > 0 &&
+         NSDate.date.timeIntervalSince1970 - TKFirstActiveTime > 2.0;
+}
+static void TKGuarded(NSString *step, void (^work)(void)) {
+  @try { work(); }
+  @catch (NSException *e) {
+    NSLog(@"[Tokify] %@ failed: %@ %@", step, e.name, e.reason);
+  }
+}
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
 
 // Last seen global playback-speed picker value (speed memory watches for
@@ -78,6 +95,12 @@ static void TKSwizzle(Class cls, SEL original, SEL replacement, BOOL classMethod
   Method b = classMethod ? class_getClassMethod(cls, replacement)
                          : class_getInstanceMethod(cls, replacement);
   if (!a || !b) return;
+  if (method_getNumberOfArguments(a) != method_getNumberOfArguments(b)) {
+    NSLog(@"[Tokify] swizzle skipped, signature mismatch: %@",
+          NSStringFromSelector(original));
+    return;
+  }
+  if (method_getImplementation(a) == method_getImplementation(b)) return;
   // Always write on the target class only, never exchange in place:
   // the replacement may live on a shared superclass/category (e.g. the
   // NSObject feed-filter category hooked onto several response classes),
@@ -127,7 +150,7 @@ static NSString *TKAbbreviated(long long value) {
 }
 
 static void TKRememberCount(id raw) {
-  if (![raw isKindOfClass:NSNumber.class]) return;
+  if (![raw isKindOfClass:NSNumber.class] || !TKExactCounts) return;
   long long value = [raw longLongValue];
   if (value < 1000) return;
   NSString *key = TKAbbreviated(value);
@@ -215,7 +238,13 @@ static NSNumber *TKAwemeDuration(id aweme) {
   return nil;
 }
 
+static void TKLearnFromAwemeLocked(id aweme);
 static void TKLearnFromAweme(id aweme) {
+  // Feed response setters can run on a background queue; the learning
+  // dictionaries and stats defaults are not safe for concurrent writes.
+  @synchronized (TKSettings.shared) { TKLearnFromAwemeLocked(aweme); }
+}
+static void TKLearnFromAwemeLocked(id aweme) {
   NSString *videoID = TKAwemeID(aweme);
   NSString *author = TKAuthorName(aweme);
   NSString *desc = TKAwemeDescription(aweme);
@@ -399,7 +428,13 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
 @end
 @implementation NSObject (TKFeedFilter)
 - (void)tk_setAwemeList:(id)list {
-  [self tk_setAwemeList:TKFilterAwemeList(list)];
+  id filtered = list;
+  @try { filtered = TKFilterAwemeList(list); }
+  @catch (NSException *e) {
+    NSLog(@"[Tokify] feed filter failed: %@ %@", e.name, e.reason);
+    filtered = list;
+  }
+  [self tk_setAwemeList:filtered];
 }
 @end
 
@@ -659,7 +694,7 @@ static void TKWatchPlayer(AVPlayer *player) {
 @implementation AVPlayer (TKPlayback)
 - (void)tk_play {
   TKCurrentPlayer = self;
-  TKWatchPlayer(self);
+  TKGuarded(@"watchPlayer", ^{ TKWatchPlayer(self); });
   static const void *mutedKey = &mutedKey;
   if (TKOn(@"playback.startMuted") &&
       !objc_getAssociatedObject(self, mutedKey)) {
@@ -667,9 +702,11 @@ static void TKWatchPlayer(AVPlayer *player) {
     self.muted = YES;
   }
   [self tk_play];
-  float desired = TKDesiredRate();
-  if (desired != 1.0f) [self tk_setRate:desired];
-  TKUpdateProgress();
+  TKGuarded(@"playRate", ^{
+    float desired = TKDesiredRate();
+    if (desired != 1.0f) [self tk_setRate:desired];
+    TKUpdateProgress();
+  });
 }
 - (void)tk_setRate:(float)rate {
   // TikTok resets rate to 1 on each video; keep the chosen speed while
@@ -732,6 +769,7 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
 @end
 @implementation UILabel (TKLabels)
 - (void)tk_setText:(NSString *)text {
+  @try {
   if (text && TKOn(@"features.exactCounts") && !TKIsTokifyView(self)) {
     NSNumber *exact = TKExactCounts[text];
     if (exact) {
@@ -741,10 +779,13 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
       if (formatted) text = formatted;
     }
   }
+  } @catch (NSException *e) { NSLog(@"[Tokify] setText: %@", e.reason); }
   [self tk_setText:text];
 }
 - (void)tk_setFont:(UIFont *)font {
-  if (font && !TKIsTokifyView(self)) font = TKTransformedFont(font, self);
+  @try {
+    if (font && !TKIsTokifyView(self)) font = TKTransformedFont(font, self);
+  } @catch (NSException *e) { NSLog(@"[Tokify] setFont: %@", e.reason); }
   [self tk_setFont:font];
 }
 @end
@@ -883,12 +924,15 @@ static BOOL TKBypassConfirm;
 }
 - (void)tk_viewDidAppear:(BOOL)animated {
   [self tk_viewDidAppear:animated];
+  if (!TKLaunchSettled()) return; // never during splash/launch
   if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
     static NSTimeInterval lastApply;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     if (now - lastApply > 0.4) {
       lastApply = now;
-      dispatch_async(dispatch_get_main_queue(), ^{ TKFeaturesApply(); });
+      dispatch_async(dispatch_get_main_queue(), ^{
+        TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
+      });
     }
   }
 }
@@ -1229,8 +1273,9 @@ static void TKWatchFeedScroll(void) {
 @implementation UIScrollView (TKMotionBlur)
 - (void)tk_setContentOffset:(CGPoint)offset {
   [self tk_setContentOffset:offset];
-  if (TKOn(@"fun.motionBlur") && TKWatcher().scrollView == self)
-    [TKWatcher() scrollViewDidScroll];
+  if (TKLaunchSettled() && TKOn(@"fun.motionBlur") &&
+      TKWatcher().scrollView == self)
+    TKGuarded(@"motionBlur", ^{ [TKWatcher() scrollViewDidScroll]; });
 }
 @end
 
@@ -1983,11 +2028,12 @@ static void TKUpdateOverlay(void) {
 static BOOL TKCleanSessionOn;
 
 void TKFeaturesApply(void) {
+  if (!TKLaunchSettled()) return;
   UIWindow *window = TKAppWindow();
   if (!window) return;
-  TKApplyTabBar();
-  TKInstallProfileTabPress();
-  TKWatchFeedScroll();
+  TKGuarded(@"applyTabBar", ^{ TKApplyTabBar(); });
+  TKGuarded(@"profileTabPress", ^{ TKInstallProfileTabPress(); });
+  TKGuarded(@"watchFeedScroll", ^{ TKWatchFeedScroll(); });
 
   BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn || TKScreenshotOn;
   BOOL hideCaption = TKOn(@"hide.hideCaption") || TKCleanSessionOn || TKScreenshotOn;
@@ -2221,8 +2267,8 @@ void TKFeaturesApply(void) {
       }
     }
   });
-  TKUpdateProgress();
-  TKUpdateOverlay();
+  TKGuarded(@"updateProgress", ^{ TKUpdateProgress(); });
+  TKGuarded(@"updateOverlay", ^{ TKUpdateOverlay(); });
 }
 
 // ----------------------------------------------------------------- gestures
@@ -2442,58 +2488,61 @@ static void TKInstallProfileTabPress(void) {
 void TKFeaturesInstall(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    NSLog(@"[Tokify] installing features");
     TKExactCounts = [NSMutableDictionary dictionary];
     TKAmbiguousCounts = [NSMutableSet set];
     TKDateByKey = [NSMutableDictionary dictionary];
     TKAmbiguousDates = [NSMutableSet set];
     TKLastGlobalSpeed = TKPick(@"playback.speed");
 
-    TKSwizzle(AVPlayer.class, @selector(play), @selector(tk_play), NO);
-    TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
-    TKSwizzle(UILabel.class, @selector(setText:), @selector(tk_setText:), NO);
-    TKSwizzle(UILabel.class, @selector(setFont:), @selector(tk_setFont:), NO);
-    TKSwizzle(UIControl.class, @selector(sendActionsForControlEvents:),
-              @selector(tk_sendActionsForControlEvents:), NO);
-    TKSwizzle(UIViewController.class,
-              @selector(presentViewController:animated:completion:),
-              @selector(tk_presentViewController:animated:completion:), NO);
-    TKSwizzle(UIViewController.class, @selector(viewDidAppear:),
-              @selector(tk_viewDidAppear:), NO);
-    TKSwizzle(UIImpactFeedbackGenerator.class, @selector(impactOccurred),
-              @selector(tk_impactOccurred), NO);
-    TKSwizzle(UINotificationFeedbackGenerator.class,
-              @selector(notificationOccurred:),
-              @selector(tk_notificationOccurred:), NO);
-    TKSwizzle(UISelectionFeedbackGenerator.class, @selector(selectionChanged),
-              @selector(tk_selectionChanged), NO);
-    TKSwizzle(UIView.class, @selector(animateWithDuration:animations:),
-              @selector(tk_animateWithDuration:animations:), YES);
-    TKSwizzle(UIView.class, @selector(animateWithDuration:animations:completion:),
-              @selector(tk_animateWithDuration:animations:completion:), YES);
-    TKSwizzle(CADisplayLink.class, @selector(displayLinkWithTarget:selector:),
-              @selector(tk_displayLinkWithTarget:selector:), YES);
-    TKSwizzle(UITextView.class, @selector(becomeFirstResponder),
-              @selector(tk_becomeFirstResponder), NO);
-    TKSwizzle(UITextField.class, @selector(becomeFirstResponder),
-              @selector(tk_becomeFirstResponder), NO);
-    TKSwizzle(UITableViewCell.class, @selector(didMoveToWindow),
-              @selector(tk_didMoveToWindow), NO);
-    TKSwizzle(UICollectionViewCell.class, @selector(didMoveToWindow),
-              @selector(tk_didMoveToWindow), NO);
-    TKSwizzle(UIScrollView.class, @selector(setContentOffset:),
-              @selector(tk_setContentOffset:), NO);
-    TKSwizzle(UIWindow.class, @selector(motionEnded:withEvent:),
-              @selector(tk_motionEnded:withEvent:), NO);
+    TKGuarded(@"swizzles", ^{
+      TKSwizzle(AVPlayer.class, @selector(play), @selector(tk_play), NO);
+      TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
+      TKSwizzle(UILabel.class, @selector(setText:), @selector(tk_setText:), NO);
+      TKSwizzle(UILabel.class, @selector(setFont:), @selector(tk_setFont:), NO);
+      TKSwizzle(UIControl.class, @selector(sendActionsForControlEvents:),
+                @selector(tk_sendActionsForControlEvents:), NO);
+      TKSwizzle(UIViewController.class,
+                @selector(presentViewController:animated:completion:),
+                @selector(tk_presentViewController:animated:completion:), NO);
+      TKSwizzle(UIViewController.class, @selector(viewDidAppear:),
+                @selector(tk_viewDidAppear:), NO);
+      TKSwizzle(UIImpactFeedbackGenerator.class, @selector(impactOccurred),
+                @selector(tk_impactOccurred), NO);
+      TKSwizzle(UINotificationFeedbackGenerator.class,
+                @selector(notificationOccurred:),
+                @selector(tk_notificationOccurred:), NO);
+      TKSwizzle(UISelectionFeedbackGenerator.class, @selector(selectionChanged),
+                @selector(tk_selectionChanged), NO);
+      TKSwizzle(UIView.class, @selector(animateWithDuration:animations:),
+                @selector(tk_animateWithDuration:animations:), YES);
+      TKSwizzle(UIView.class, @selector(animateWithDuration:animations:completion:),
+                @selector(tk_animateWithDuration:animations:completion:), YES);
+      TKSwizzle(CADisplayLink.class, @selector(displayLinkWithTarget:selector:),
+                @selector(tk_displayLinkWithTarget:selector:), YES);
+      TKSwizzle(UITextView.class, @selector(becomeFirstResponder),
+                @selector(tk_becomeFirstResponder), NO);
+      TKSwizzle(UITextField.class, @selector(becomeFirstResponder),
+                @selector(tk_becomeFirstResponder), NO);
+      TKSwizzle(UITableViewCell.class, @selector(didMoveToWindow),
+                @selector(tk_didMoveToWindow), NO);
+      TKSwizzle(UICollectionViewCell.class, @selector(didMoveToWindow),
+                @selector(tk_didMoveToWindow), NO);
+      TKSwizzle(UIScrollView.class, @selector(setContentOffset:),
+                @selector(tk_setContentOffset:), NO);
+      TKSwizzle(UIWindow.class, @selector(motionEnded:withEvent:),
+                @selector(tk_motionEnded:withEvent:), NO);
 
-    // Feed response models, only where the class exists in this build.
-    for (NSString *name in @[@"AWEAwemeResponseModel",
-                             @"TTKFeedBaseResponseModel",
-                             @"TTKFeedDataResponseResult",
-                             @"AWEFeedResponseModel"]) {
-      Class cls = NSClassFromString(name);
-      if (cls && [cls instancesRespondToSelector:@selector(setAwemeList:)])
-        TKSwizzle(cls, @selector(setAwemeList:), @selector(tk_setAwemeList:), NO);
-    }
+      // Feed response models, only where the class exists in this build.
+      for (NSString *name in @[@"AWEAwemeResponseModel",
+                               @"TTKFeedBaseResponseModel",
+                               @"TTKFeedDataResponseResult",
+                               @"AWEFeedResponseModel"]) {
+        Class cls = NSClassFromString(name);
+        if (cls && [cls instancesRespondToSelector:@selector(setAwemeList:)])
+          TKSwizzle(cls, @selector(setAwemeList:), @selector(tk_setAwemeList:), NO);
+      }
+    });
 
     [[NSNotificationCenter defaultCenter]
         addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
@@ -2519,12 +2568,14 @@ void TKFeaturesInstall(void) {
       TKLastGlobalSpeed = globalSpeed;
       AVPlayer *player = TKCurrentPlayer;
       if (player && player.rate > 0) player.rate = TKDesiredRate();
-      TKApplyUploadReminder(YES);
-      TKUpdateOverlay();
-      if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
-        TKSetScreenshotMode(NO);
-      TKFeaturesApply();
-      TKUpdateProgress();
+      TKGuarded(@"settingsChanged", ^{
+        TKApplyUploadReminder(YES);
+        TKUpdateOverlay();
+        if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
+          TKSetScreenshotMode(NO);
+        TKFeaturesApply();
+        TKUpdateProgress();
+      });
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:@"tokify.startScreenshot"
@@ -2542,11 +2593,34 @@ void TKFeaturesInstall(void) {
         addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
-      TKInstallGestures();
-      TKUpdateOverlay();
-      TKApplyUploadReminder(NO);
-      [TKSettings.shared statsSessionStarted];
-      TKFeaturesApply();
+      BOOL first = TKFirstActiveTime == 0;
+      if (first) {
+        TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
+        NSLog(@"[Tokify] didBecomeActive (first)");
+      }
+      TKGuarded(@"statsStart", ^{ [TKSettings.shared statsSessionStarted]; });
+      // Hierarchy surgery waits out the splash screen on first launch.
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)((first ? 2.5 : 0.1) * NSEC_PER_SEC)),
+          dispatch_get_main_queue(), ^{
+        TKGuarded(@"installGestures", ^{ TKInstallGestures(); });
+        TKGuarded(@"updateOverlay", ^{ TKUpdateOverlay(); });
+        TKGuarded(@"uploadReminder", ^{ TKApplyUploadReminder(NO); });
+        TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
+        if (first) NSLog(@"[Tokify] launch work done");
+      });
     }];
+    // Late load: app may already be active, so didBecomeActive may
+    // never fire again. Start the settled clock now in that case.
+    if (UIApplication.sharedApplication.applicationState ==
+        UIApplicationStateActive && TKFirstActiveTime == 0) {
+      TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        TKGuarded(@"installGestures", ^{ TKInstallGestures(); });
+        TKGuarded(@"featuresApply", ^{ TKFeaturesApply(); });
+        NSLog(@"[Tokify] launch work done (late load)");
+      });
+    }
   });
 }

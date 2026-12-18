@@ -70,7 +70,16 @@ static void TKHideCover(void) {
   TKCoverWindow = nil;
 }
 
+static void TKPresentMenuLocked(void);
 static void TKPresentMenu(void) {
+  @try { TKPresentMenuLocked(); }
+  @catch (NSException *e) {
+    NSLog(@"[Tokify] present menu failed: %@ %@", e.name, e.reason);
+    TKMenuWindow.hidden = YES;
+    TKMenuWindow = nil;
+  }
+}
+static void TKPresentMenuLocked(void) {
   if (TKMenuWindow) {
     TKMenuWindow.hidden = NO;
     return;
@@ -273,7 +282,22 @@ static void TKAuthenticateIfNeeded(void) {
 }
 
 %ctor {
-  TKFeaturesInstall();
+  // Main app process only: never in share/notification extensions,
+  // where UIApplication and window assumptions break.
+  NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: @"";
+  NSString *exe = NSProcessInfo.processInfo.processName ?: @"";
+  BOOL mainApp = [bundleID isEqualToString:@"com.zhiliaoapp.musically"] ||
+                 [bundleID isEqualToString:@"com.ss.iphone.ugc.Ame"];
+  if (!mainApp || [exe containsString:@"Extension"] ||
+      [exe containsString:@"Widget"]) {
+    NSLog(@"[Tokify] skipping non-main process %@ (%@)", exe, bundleID);
+    return;
+  }
+  NSLog(@"[Tokify] ctor in %@", exe);
+  @try { TKFeaturesInstall(); }
+  @catch (NSException *e) {
+    NSLog(@"[Tokify] feature install failed: %@ %@", e.name, e.reason);
+  }
   dispatch_async(dispatch_get_main_queue(), ^{
     [[NSNotificationCenter defaultCenter]
         addObserverForName:@"tokify.cleanMode"
@@ -314,9 +338,20 @@ static void TKAuthenticateIfNeeded(void) {
         addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
-      TKInstallFloatingButton();
-      TKAuthenticateIfNeeded();
-      TKArmSleepTimer();
+      static BOOL firstActive = YES;
+      NSTimeInterval delay = firstActive ? 2.5 : 0.1;
+      firstActive = NO;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        @try {
+          TKInstallFloatingButton();
+          NSLog(@"[Tokify] floating button installed");
+          TKAuthenticateIfNeeded();
+          TKArmSleepTimer();
+        } @catch (NSException *e) {
+          NSLog(@"[Tokify] launch UI failed: %@ %@", e.name, e.reason);
+        }
+      });
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationWillResignActiveNotification
@@ -329,9 +364,16 @@ static void TKAuthenticateIfNeeded(void) {
     }];
     // First launch may already be active by the time the dylib loads.
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-      TKInstallFloatingButton();
-      TKAuthenticateIfNeeded();
-      TKArmSleepTimer();
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        @try {
+          TKInstallFloatingButton();
+          TKAuthenticateIfNeeded();
+          TKArmSleepTimer();
+        } @catch (NSException *e) {
+          NSLog(@"[Tokify] launch UI failed: %@ %@", e.name, e.reason);
+        }
+      });
     }
   });
 }

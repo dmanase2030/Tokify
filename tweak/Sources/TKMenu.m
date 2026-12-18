@@ -620,6 +620,12 @@ static UIView *TKLogoTile(CGFloat size) {
 }
 
 + (void)presentWhatsNewFrom:(UIViewController *)presenter {
+  if (!presenter || !presenter.view.window ||
+      presenter.presentedViewController) {
+    NSLog(@"[Tokify] What's New skipped: no visible presenter");
+    return;
+  }
+  NSLog(@"[Tokify] presenting What's New");
   [presenter presentViewController:[TKWhatsNewViewController new] animated:YES completion:nil];
 }
 + (void)presentWhatsNewIfNeededFrom:(UIViewController *)presenter {
