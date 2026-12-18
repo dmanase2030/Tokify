@@ -59,6 +59,13 @@
   .screen.font-rounded { font-family: ui-rounded, -apple-system, BlinkMacSystemFont, "SF Pro Rounded", sans-serif; }
   .screen.font-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
   .screen.font-serif { font-family: ui-serif, Georgia, "Times New Roman", serif; }
+  .screen.font-inter { font-family: Inter, -apple-system, sans-serif; }
+  .screen.font-poppins { font-family: Poppins, -apple-system, sans-serif; }
+  .screen.font-worksans { font-family: "Work Sans", -apple-system, sans-serif; }
+  .screen.font-condensed { font-family: "Roboto Condensed", "Arial Narrow", sans-serif; }
+  .screen.font-jetbrains { font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .screen.font-playfair { font-family: "Playfair Display", Georgia, serif; }
+  .screen.font-caveat { font-family: Caveat, "Snell Roundhand", cursive; }
 
   /* ---------- status bar ---------- */
   .statusbar {
@@ -893,7 +900,7 @@ var SECTIONS = [
    sub:'Theme packs and accent colour for TikTok itself and the menu. Applies when you close the menu.', rows:[
    ['themePack','Theme pack','Menu and TikTok colours, accent and saturation in one tap','palette','p','Mint',['Mint','Larpz Pink','Midnight','Sunset','Mono']],
    ['customAccent','Custom accent','Any hex colour for menu and TikTok. Overrides the theme pack accent','droplet','a'],
-   ['coloursAccent','TikTok colours in accent','Recolour tab bar, top tabs, rail, follow buttons and rings in TikTok','droplet','t',true],
+   ['coloursAccent','TikTok colours in accent','One accent everywhere: tab bar, top tabs, rail, follow buttons, rings and progress in TikTok','droplet','t',true],
    ['bgAccent','Backgrounds in accent','Tint tab bar, capsule, comments and caption backgrounds too','image','t',false],
    ['capsuleTabs','Feed tabs on a capsule','Put Following / For You on a floating pill','capsule','t',true],
    ['newTabBar','New tab bar','Floating capsule tab bar instead of the flat bar','tabbar','t',true],
@@ -974,10 +981,12 @@ var SECTIONS = [
    ['uploadReminder','Upload reminder','Daily 7pm reminder if you have not posted','bell','t',false]
  ]},
  { id:'font', title:'Font', desc:'family, size, bold captions', icon:'aa',
-   sub:'Typeface and text size for feed captions and comments.', rows:[
-   ['family','Font family','Typeface for feed captions and comments','aa','p','System',['System','Rounded','Mono','Serif']],
-   ['textSize','Text size','Text size for feed captions and comments','type','p','Default',['Small','Default','Large','Extra large']],
-   ['boldCaptions','Bold captions','Make video captions bold','bold','t',true]
+   sub:'Typeface and text size across TikTok — feed, comments, inbox, profile and settings. Text colour is never changed, so nothing goes ghost.', rows:[
+   ['family','Font family','Typeface across TikTok. Inter, Poppins, Work Sans, Condensed, JetBrains Mono, Playfair and Caveat are bundled with Tokify','aa','p','System',['System','Rounded','Mono','Serif','Inter','Poppins','Work Sans','Condensed','JetBrains Mono','Playfair','Caveat']],
+   ['textSize','Text size','Text size across TikTok, scaled from each label\'s own size','type','p','Default',['Small','Default','Large','Extra large']],
+   ['boldCaptions','Bold captions','Make video captions bold','bold','t',true],
+   ['uploadFont','Upload font','Add your own .ttf or .otf from Files. It joins the font list above','save','a'],
+   ['manageFonts','My uploaded fonts','See and delete fonts you uploaded to Tokify','note','a']
  ]},
  { id:'appicon', title:'App icon', desc:'Home Screen icon, iOS limits', icon:'appicon',
    sub:'What iOS allows here is limited. The rows explain exactly what can change.', rows:[
@@ -1559,9 +1568,13 @@ function syncChrome(){
   phone.style.setProperty('--accent', state.accent);
   screenEl.classList.toggle('big-targets', !!state.toggles['accessibility.bigTargets']);
   screenEl.classList.toggle('reduce-motion', !!state.toggles['animations.reduceMotion']);
-  screenEl.classList.remove('font-rounded','font-mono','font-serif');
+  screenEl.classList.remove('font-rounded','font-mono','font-serif',
+    'font-inter','font-poppins','font-worksans','font-condensed',
+    'font-jetbrains','font-playfair','font-caveat');
   var fam = state.values['font.family'];
-  if (fam && fam !== 'System') screenEl.classList.add('font-' + fam.toLowerCase());
+  var famClass = { 'Work Sans':'worksans', 'JetBrains Mono':'jetbrains' }[fam]
+    || (fam || '').toLowerCase();
+  if (fam && fam !== 'System') screenEl.classList.add('font-' + famClass);
   $('gravityReset').classList.toggle('show', !!state.toggles['fun.zeroGravity'] && !currentSection);
 }
 
