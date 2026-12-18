@@ -8,6 +8,7 @@
 #import <objc/message.h>
 #import <string.h>
 #import <stdlib.h>
+#import <math.h>
 
 static void TKFeaturesScheduleApply(void);
 static void TKReapplyThrottled(void);
@@ -89,8 +90,43 @@ static UIColor *TKAppearanceAccent(void) {
 static UIColor *TKOnAccentInk(UIColor *accent) {
   CGFloat r = 0, g = 0, b = 0, a = 0;
   [accent getRed:&r green:&g blue:&b alpha:&a];
-  double lum = 0.299 * r + 0.587 * g + 0.114 * b;
-  return lum > 0.62 ? [UIColor colorWithWhite:0.05 alpha:1] : UIColor.whiteColor;
+  // WCAG relative luminance, not a rough average: mid-luminance
+  // accents (pink/blue) were getting white ink that washed out.
+  double lin[3] = {r, g, b};
+  for (int i = 0; i < 3; i++)
+    lin[i] = lin[i] <= 0.03928 ? lin[i] / 12.92
+                               : pow((lin[i] + 0.055) / 1.055, 2.4);
+  double lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  double onWhite = 1.05 / (lum + 0.05);
+  double onBlack = (lum + 0.05) / 0.05;
+  return onBlack >= onWhite ? [UIColor colorWithWhite:0.05 alpha:1]
+                            : UIColor.whiteColor;
+}
+// Beta 19 colour engine: ONE accent source (theme pack / custom hex,
+// saturation-scaled) and named variants, so every surface — tab bar,
+// top tabs, rail, follow, rings, progress, caption, comment sheet,
+// Tokify entries, toast — derives from the same colour with the same
+// contrast rules on dark feed and light inbox/settings alike.
+static UIColor *TKAccentAlpha(CGFloat alpha) {
+  return [TKAppearanceAccent() colorWithAlphaComponent:alpha];
+}
+static UIColor *TKAccentOnLight(void) {
+  // Accent as text/icon on a light surface (inbox, settings): darken
+  // until it reads, instead of pastel-on-white.
+  UIColor *accent = TKAppearanceAccent();
+  CGFloat h = 0, s = 0, b = 0, a = 0;
+  if (![accent getHue:&h saturation:&s brightness:&b alpha:&a])
+    return accent;
+  return [UIColor colorWithHue:h saturation:MAX(s, 0.55)
+                    brightness:MIN(b, 0.62) alpha:1];
+}
+static UIColor *TKAccentOnDark(void) {
+  UIColor *accent = TKAppearanceAccent();
+  CGFloat h = 0, s = 0, b = 0, a = 0;
+  if (![accent getHue:&h saturation:&s brightness:&b alpha:&a])
+    return accent;
+  return [UIColor colorWithHue:h saturation:s
+                    brightness:MAX(b, 0.72) alpha:1];
 }
 
 // Beta 9 reliability: per-group apply with crash isolation. Before a
@@ -1461,48 +1497,71 @@ static BOOL TKAncestorClassContains(UIView *view, NSArray<NSString *> *fragments
 }
 
 static BOOL TKForceCaptionStyle;
+static const void *TKFontTransformedKey = &TKFontTransformedKey;
+static NSInteger TKFontLabelsStyled;
+// Beta 19 font engine. Family + text size apply across TikTok (feed,
+// comments, inbox, profile, settings) because ONLY the font changes:
+// text colour, shadow and background are never touched here, so the
+// beta 17 ghost text (white-on-white from high-contrast, fixed in
+// beta 18) cannot come back. Caption size / bold stay caption-only,
+// comment size comment-only. Scale is relative to each label's own
+// point size and capped, Dynamic Type traits are preserved, and a
+// label already carrying our transformed font is never re-scaled.
 static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   NSString *family = TKPick(@"font.family");
   CGFloat scale = TKTextScale(TKPick(@"font.textSize"));
   CGFloat captionScale = TKTextScale(TKPick(@"appearance.captionSize"));
   CGFloat commentScale = TKTextScale(TKPick(@"feed.commentSize"));
   BOOL boldWanted = TKOn(@"font.boldCaptions");
-  // Beta 15: setFont: fires for every label in TikTok. When nothing
-  // font-related is on, return untouched without walking ancestors.
-  if ([family isEqualToString:@"System"] && scale == 1.0 &&
-      captionScale == 1.0 && commentScale == 1.0 && !boldWanted &&
-      !TKForceCaptionStyle)
+  BOOL familyWanted = family.length &&
+      ![family isEqualToString:@"System"];
+  if (!familyWanted && scale == 1.0 && captionScale == 1.0 &&
+      commentScale == 1.0 && !boldWanted && !TKForceCaptionStyle)
     return font;
-  // Beta 18: font family / text size / bold / caption size apply
-  // ONLY to feed caption + comment labels. Before, family and the
-  // global text-size scale hit every label in TikTok, so inbox /
-  // profile / settings lists inherited caption styling (ghost text
-  // in Dieu's beta 17 inbox screenshot).
+  // Never compound: if TikTok hands back the font we produced, keep it.
+  UIFont *already = objc_getAssociatedObject(label, TKFontTransformedKey);
+  if (already && [font.fontName isEqualToString:already.fontName] &&
+      fabs(font.pointSize - already.pointSize) < 0.01)
+    return font;
   BOOL captionContext = TKForceCaptionStyle ||
       TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption",
           @"BottomInfo", @"FeedInfo", @"DescriptionBar", @"Author",
           @"UserName", @"FeedBaseBottom", @"PlayInteraction"]);
   BOOL commentContext =
       TKAncestorClassContains(label, @[@"Comment"]);
-  if (!captionContext && !commentContext) return font;
   if (captionContext) scale *= captionScale;
   if (commentContext) scale *= commentScale;
-  BOOL bold = boldWanted && captionContext;
-  if ([family isEqualToString:@"System"] && scale == 1.0 && !bold) return font;
-  CGFloat size = MAX(8, font.pointSize * scale);
-  UIFontDescriptor *descriptor = font.fontDescriptor;
-  if ([family isEqualToString:@"Rounded"])
-    descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded] ?: descriptor;
-  else if ([family isEqualToString:@"Mono"])
-    descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignMonospaced] ?: descriptor;
-  else if ([family isEqualToString:@"Serif"])
-    descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif] ?: descriptor;
-  if (bold) {
-    UIFontDescriptor *bolded = [descriptor fontDescriptorWithSymbolicTraits:
-        descriptor.symbolicTraits | UIFontDescriptorTraitBold];
-    if (bolded) descriptor = bolded;
+  scale = MAX(0.8, MIN(1.45, scale));
+  BOOL bold = (boldWanted && captionContext) ||
+      (font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitBold);
+  if (!familyWanted && scale == 1.0 &&
+      !(boldWanted && captionContext && !bold))
+    return font;
+  CGFloat size = MAX(8, MIN(40, font.pointSize * scale));
+  UIFont *result = nil;
+  if (familyWanted)
+    result = [TKSettings bundledFontForFamily:family size:size bold:bold];
+  if (!result) {
+    UIFontDescriptor *descriptor = font.fontDescriptor;
+    if ([family isEqualToString:@"Rounded"])
+      descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded] ?: descriptor;
+    else if ([family isEqualToString:@"Mono"])
+      descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignMonospaced] ?: descriptor;
+    else if ([family isEqualToString:@"Serif"])
+      descriptor = [descriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif] ?: descriptor;
+    if (boldWanted && captionContext) {
+      UIFontDescriptor *bolded = [descriptor fontDescriptorWithSymbolicTraits:
+          descriptor.symbolicTraits | UIFontDescriptorTraitBold];
+      if (bolded) descriptor = bolded;
+    }
+    result = [UIFont fontWithDescriptor:descriptor size:size] ?: font;
   }
-  return [UIFont fontWithDescriptor:descriptor size:size] ?: font;
+  if (result != font) {
+    objc_setAssociatedObject(label, TKFontTransformedKey, result,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    TKFontLabelsStyled++;
+  }
+  return result;
 }
 
 @interface UILabel (TKLabels)
@@ -2430,6 +2489,7 @@ static void TKApplyUploadReminder(BOOL mayRequestPermission) {
     });
   }];
 }
+
 
 // ---------------------------------------------------------------- tab bar
 
@@ -5007,6 +5067,14 @@ NSString *TKFeaturesDiagnostics(void) {
       (long)TKAppearTopTinted, (long)TKAppearCaptions,
       (long)TKAppearAvatars, (long)TKAppearFollow,
       (long)TKAppearProfileGrids];
+  [out appendFormat:@"Colour engine: accent %@ saturation %d%%, "
+      @"colours-in-accent %@, backgrounds %@\n",
+      TKSettings.shared.accentHex, (int)TKSettings.shared.saturation,
+      TKOn(@"appearance.coloursAccent") ? @"on" : @"off",
+      TKOn(@"appearance.bgAccent") ? @"on" : @"off"];
+  [out appendFormat:@"Font: %@, text size %@, labels styled %ld\n",
+      TKPick(@"font.family"), TKPick(@"font.textSize"),
+      (long)TKFontLabelsStyled];
   [out appendFormat:@"Menu entries: Settings card injected %ld, "
       @"side drawer row injected %ld, opener %@\n",
       (long)TKEntrySettingsInjected, (long)TKEntryDrawerInjected,
@@ -5124,6 +5192,7 @@ void TKFeaturesInstall(void) {
   dispatch_once(&once, ^{
     NSLog(@"[Tokify] installing features");
     TKCrumb([NSString stringWithFormat:@"launch %@ install", TKVersion]);
+    TKGuarded(@"registerFonts", ^{ [TKSettings registerBundledFonts]; });
     TKGuarded(@"applyCrashRecovery", ^{ TKRecoverFromApplyCrash(); });
     TKGuarded(@"detectUpdate", ^{ TKDetectUpdateLaunch(); });
     TKExactCounts = [NSMutableDictionary dictionary];
