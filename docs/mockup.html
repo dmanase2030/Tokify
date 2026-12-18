@@ -695,8 +695,14 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.1';
+var VERSION = '1.0.0-beta.5';
 var CHANGELOG = {
+  '1.0.0-beta.5': [
+    { icon:'palette', title:'Theme packs', description:'Larpz Pink, Midnight, Sunset and Mono — menu and feed in one tap, plus any custom hex accent.' },
+    { icon:'filter', title:'Feed filters', description:'Hide too-short, too-long and already-watched videos, and block creators locally.' },
+    { icon:'search', title:'Video info panel', description:'Three-finger tap for the real numbers: counts, date, duration, resolution.' },
+    { icon:'gauge', title:'Progress, overlay, speed memory', description:'Bar styles, a clock and battery pill, caption backgrounds, and speed remembered per creator.' }
+  ],
   '1.0.0-beta.1': [
     { icon:'palette', title:'Appearance, live', description:'Pick an accent and the whole app follows — preview, tab bar, likes and all.' },
     { icon:'pen', title:'Creator tools', description:'Hashtag sets, caption templates and notes on your drafts.' },
@@ -740,16 +746,20 @@ var SECTIONS = [
    ['openGesture','Open Tokify with','how the menu opens','target','p','Floating button',['Floating button','Shake','Two-finger tap','Long-press profile tab']],
    ['autoHideButton','Auto-hide button','the floating button fades to the edge','eyeOff','p','Never',['Never','3 seconds','5 seconds','10 seconds']],
    ['bookmarkChip','Bookmark button','a small save chip on every video','note','t',false],
-   ['bookmarks','Bookmarks','saved video links, kept in Tokify','note','a']
+   ['bookmarks','Bookmarks','saved video links, kept in Tokify','note','a'],
+   ['videoInfo','Video info panel','three-finger tap shows the real numbers','search','t',false]
  ]},
  { id:'appearance', title:'Appearance', desc:'accent, tab bar, profile', icon:'palette', isNew:true,
    sub:'Pick an accent and watch the whole app follow.', rows:[
+   ['themePack','Theme pack','a whole look in one tap, menu and feed','palette','p','Mint',['Mint','Larpz Pink','Midnight','Sunset','Mono']],
+   ['customAccent','Custom accent','any hex colour, plus your recents','droplet','a'],
    ['coloursAccent','TikTok colours in accent','likes, follow, story ring — in accent','droplet','t',true],
    ['bgAccent','Backgrounds in accent','backgrounds and buttons take the accent too','image','t',false],
    ['capsuleTabs','Feed tabs on a capsule','Following / For You on a floating pill','capsule','t',true],
    ['newTabBar','New tab bar','floating capsule, the tab opens under it','tabbar','t',true],
    ['adaptive','Adaptive interface','colours flow with the video on screen','contrast','t',false],
    ['captionSize','Caption size','how big video captions render','type','p','Default',['Small','Default','Large','Extra large']],
+   ['captionBackground','Caption background','what sits behind caption text','image','p','Default',['Default','None','Blur','Solid']],
    ['buttonOpacity','Button opacity','the right rail, faded to taste','opacity','p','100%',['60%','80%','100%']],
    ['profileColumns','Profile grid columns','how many videos across a profile','grid','p','Default',['Default','3','4','5']],
    ['profileThumb','Profile thumbnail shape','square or tall profile thumbnails','image','p','Default',['Default','Square','Tall']]
@@ -763,7 +773,12 @@ var SECTIONS = [
    ['startMuted','Start muted','open quiet, tap for sound','mute','t',false],
    ['seekGestures','Seek gestures','double-tap the sides to skip','seek','t',true],
    ['volumeGesture','Volume gesture','slide the right edge for volume','volume','t',false],
-   ['seekAmount','Seek amount','how far a double-tap side skip jumps','seek','p','10 seconds',['5 seconds','10 seconds','15 seconds','30 seconds']]
+   ['seekAmount','Seek amount','how far a double-tap side skip jumps','seek','p','10 seconds',['5 seconds','10 seconds','15 seconds','30 seconds']],
+   ['progressStyle','Progress bar style','thin, thick, or glowing','progress','p','Thin',['Thin','Thick','Glow']],
+   ['progressPosition','Progress bar position','bottom of the video, or the top','scroll','p','Bottom',['Bottom','Top']],
+   ['progressColour','Progress bar colour','accent, or plain white','droplet','p','Accent',['Accent','White']],
+   ['speedMemory','Speed memory','remember your speed for each creator','gauge','t',false],
+   ['clearSpeedMemory','Clear speed memory','forget every remembered creator speed','trash','a']
  ]},
  { id:'feed', title:'Feed', desc:'hide LIVE, filters, comments', icon:'layers',
    sub:'Shape the For You page around what you actually watch.', rows:[
@@ -775,7 +790,11 @@ var SECTIONS = [
    ['translucentComments','Translucent comments','see the video through the comment sheet','comment','t',true],
    ['commentSize','Comment text size','bigger or smaller comment text','type','p','Default',['Small','Default','Large']],
    ['commentKeywords','Highlight comments','words that light comments up in accent','comment','a'],
-   ['commentHideWords','Hide comments with','words that blank a comment out','eyeOff','a']
+   ['commentHideWords','Hide comments with','words that blank a comment out','eyeOff','a'],
+   ['hideUnder','Hide videos under','skip the too-short ones','gauge','p','Off',['Off','5 seconds','10 seconds','15 seconds','30 seconds']],
+   ['hideOver','Hide videos over','skip the too-long ones','gauge','p','Off',['Off','1 minute','3 minutes','5 minutes','10 minutes']],
+   ['hideWatched','Hide already watched','videos you saw before today stay gone','eyeOff','t',false],
+   ['blockedCreators','Creator blocklist','usernames whose videos never show','userPlus','a']
  ]},
  { id:'avatar', title:'Avatar', desc:'shape, outline, rings', icon:'user',
    sub:'Profile pictures, your shape and your colours.', rows:[
@@ -796,7 +815,9 @@ var SECTIONS = [
    ['zeroGravity','Zero gravity','the menu falls apart. you were warned','gravity','t',false],
    ['likeAnim','Like animation','what a double-tap throws on screen','heart','p','Cookie',['Cookie','Burst','Stars','Classic']],
    ['motionBlur','Motion blur','scrolling smears, in a good way','wind','t',false],
-   ['promotion','ProMotion 120Hz','force 120 frames a second','zap','t',false]
+   ['promotion','ProMotion 120Hz','force 120 frames a second','zap','t',false],
+   ['showClock','Show clock','a little clock pill over the feed','bell','t',false],
+   ['showBattery','Show battery','battery level in the same pill','zap','t',false]
  ]},
  { id:'myname', title:'My name', desc:'name colour, gradient, badge', icon:'abc',
    sub:'Your name, styled — on your screen, your way.', rows:[
@@ -854,7 +875,7 @@ var SECTIONS = [
    ['reset','Reset Tokify','every setting back to beta 1 defaults','trash','a']
  ]},
  { id:'about', title:'About', desc:"version, what's new", icon:'award',
-   sub:'Tokify 1.0.0, beta 1. Built by Dieu.', rows:[
+   sub:'Tokify 1.0.0, beta 5. Built by Dieu.', rows:[
    ['whatsNew',"What's new",'the highlights for this version','sparkles','a'],
    ['version','Version','the build you are running','award','a'],
    ['replaySetup','Replay setup','see the first-load sheet again','refresh','a'],

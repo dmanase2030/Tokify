@@ -4,6 +4,27 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.5
+
+- **Theme packs** — Mint (the original look), Larpz Pink, Midnight,
+  Sunset and Mono change menu colours, accent and saturation together;
+  a custom #RRGGBB accent with recents overrides the pack accent until
+  the pack is reapplied.
+- **Feed filters** — hide videos under/over a length by model duration,
+  hide already watched (start-of-day snapshot, so today's feed never
+  eats itself), and a local creator blocklist.
+- **Video info panel** — three-finger tap shows author, caption, upload
+  date, duration, exact counts, resolution and fps from real model /
+  player data; unavailable fields say so.
+- **Progress, overlay, speed memory** — progress bar style/position/
+  colour, a draggable clock and battery pill, caption backgrounds, and
+  playback speed remembered per creator.
+
+Beta 5 adds the eight round-two features Dieu picked, with the same
+defensive rules and defaults that preserve beta 4 behaviour (17
+sections, 109 rows, mockup/TKData updated together). Static-checked
+only; first compile and device test is the Codemagic build.
+
 ## 1.0.0-beta.4
 
 - **Presets** — Clean Feed, Creator, Minimal and Max Fun in one tap, plus

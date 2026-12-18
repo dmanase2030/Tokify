@@ -2,7 +2,7 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 4**, built by Dieu.
+request. Version **1.0.0 beta 5**, built by Dieu.
 
 The menu matches the approved mockup in `docs/mockup.html` — dark green-black,
 mint accent, scalloped icon badges, 2-column section cards, seal toggles,
@@ -31,7 +31,7 @@ the same version. Replay it anytime from the BETA pill or About > What's new
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.4.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.5.ipa` as the build artifact.
 
 ### Locally
 
@@ -39,7 +39,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.4.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.5.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
@@ -49,7 +49,7 @@ Sign and install the built IPA with Feather, SideStore, or AltStore, the
 same way as any sideloaded app. On a jailbroken phone, install the `.deb`
 from `make package` instead.
 
-## Beta 4: what is wired, what is blocked
+## Beta 5: what is wired, what is blocked
 
 Honest list. Beta 2 wired the TikTok-internal features through defensive
 runtime discovery (`tweak/Sources/TKFeatures.m`): guarded swizzles and
@@ -57,7 +57,9 @@ hierarchy scans that silently no-op when a class, label, or view is
 absent, so a TikTok update can disable a feature but never crash the app.
 Beta 3 wires everything beta 2 left stored-only. Beta 4 adds presets,
 menu gestures, watch stats, bookmarks, comment tools, screenshot mode,
-profile grid and seek amount. Nothing below was compile- or
+profile grid and seek amount. Beta 5 adds theme packs, custom accent,
+feed filters, the video info panel, progress bar styles, a clock and
+battery overlay, caption backgrounds and speed memory. Nothing below was compile- or
 device-verified before this release — the first real test is the
 Codemagic build on Dieu's phone, and anything that does not fire there
 gets fixed from what the device shows.
@@ -155,6 +157,41 @@ sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
   cells through its delegate, this no-ops instead of fighting it
 - Seek amount (beta 4): double-tap side seek at 5/10/15/30 seconds,
   default 10 (the previous behaviour)
+- Theme packs (beta 5): Mint (the original look, default), Larpz Pink,
+  Midnight, Sunset, Mono — menu colours, accent and saturation change
+  together, feed accent included. A custom accent overrides the pack
+  accent until the pack is reapplied; changing pack shows the restart
+  banner like presets do
+- Custom accent (beta 5): Appearance > Custom accent takes any #RRGGBB
+  hex with a live swatch and inline validation (invalid hex is rejected,
+  never applied), plus the last 8 colours as recents
+  (`tokify.accentRecents`, in export/import)
+- Feed filters (beta 5): hide videos under 5/10/15/30 seconds or over
+  1/3/5/10 minutes by model duration (a video with no discoverable
+  duration is never dropped), a creator blocklist editor
+  (`tokify.blockedCreators`, in export/import), and hide already
+  watched — which uses a start-of-day snapshot of seen video IDs, so
+  videos seen before today are filtered but today's feed never eats
+  itself. All default off/empty
+- Video info panel (beta 5): Features > Video info panel (default off),
+  three-finger tap shows author, caption, upload date, duration, exact
+  counts, resolution and fps. Values come only from real feed-model /
+  player-track data; anything unavailable says "Unavailable"
+- Progress bar styles (beta 5): Thin (default) / Thick / Glow, Bottom
+  (default) / Top position, Accent (default) / White colour. Scrubbing
+  works in every style
+- Clock + battery overlay (beta 5): Fun > Show clock / Show battery
+  (default off) — a small draggable accent pill, position persisted,
+  updates every 20 seconds, battery monitoring enabled only while the
+  battery part shows, hidden in screenshot mode
+- Caption background (beta 5): Default / None / Blur / Solid behind
+  caption text in the bottom bar, originals restored on Default.
+  Caption text size is the existing Appearance > Caption size picker,
+  already separate from Feed > Comment text size
+- Speed memory (beta 5): Playback toggle (default off) remembers the
+  speed you pick while a creator's video is on screen and reapplies it
+  on their videos; the global Playback speed row stays the fallback.
+  Capped at 200 creators, local-only, Clear speed memory forgets all
 
 **Blocked, honestly** (the row stays, and the menu says why)
 
