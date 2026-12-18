@@ -1,0 +1,76 @@
+# Tokify starter CI.
+#
+# Tokify is an iOS Theos tweak: the real build needs Theos + an iPhoneOS SDK
+# (macOS) and a decrypted TikTok IPA, so it runs in Codemagic, not here.
+# This pipeline runs the checks that genuinely work on Linux and catches the
+# breakage that used to slip through: shell script syntax, version drift
+# between version.txt / TKVersion / CHANGELOG, a malformed tweak plist, and
+# unbalanced braces in the sources. There is no test suite yet, so there is
+# no test step (and no .circleci/test-suites.yml) for now.
+version: 2.1
+
+functions:
+  setup-python: github.com/circleci-functions/setup-python@v0.5.0
+
+jobs:
+  checks:
+    docker:
+      - image: cimg/base:current
+    resource_class: medium.gen2
+    steps:
+      - checkout
+      - setup-python:
+          with:
+            python-version: "3.13"
+      - run:
+          name: Shell script syntax
+          command: |
+            for f in scripts/*.sh; do
+              echo "bash -n $f"
+              bash -n "$f"
+            done
+      - run:
+          name: Version consistency, plist and source sanity
+          command: |
+            python3 - \<<'PY'
+            import pathlib, re, sys
+
+            root = pathlib.Path(".")
+            version = (root / "version.txt").read_text().strip()
+            errors = []
+
+            settings = (root / "tweak/Sources/TKSettings.m").read_text()
+            m = re.search(r'TKVersion = @"([^"]+)"', settings)
+            if not m or m.group(1) != version:
+                errors.append(f"TKVersion {m.group(1) if m else 'missing'} != version.txt {version}")
+
+            changelog = (root / "CHANGELOG.md").read_text()
+            if f"## {version}" not in changelog:
+                errors.append(f"CHANGELOG.md has no '## {version}' entry")
+
+            # What's New is version-keyed: the current version needs an entry.
+            if f'@"{version}"' not in settings:
+                errors.append(f"TKSettings.m changelog has no entry for {version}")
+
+            # OpenStep-format plist (Theos), so check the bundle filter as text.
+            plist = (root / "tweak/Tokify.plist").read_text()
+            for bundle in ("com.zhiliaoapp.musically", "com.ss.iphone.ugc.Ame"):
+                if bundle not in plist:
+                    errors.append(f"tweak/Tokify.plist is missing {bundle}")
+
+            for src in sorted((root / "tweak/Sources").glob("*.[mhx]")):
+                text = src.read_text()
+                for open_c, close_c in [("{", "}"), ("(", ")"), ("[", "]")]:
+                    if text.count(open_c) != text.count(close_c):
+                        errors.append(f"{src}: unbalanced {open_c}{close_c}")
+
+            if errors:
+                print("\n".join(errors))
+                sys.exit(1)
+            print(f"Tokify {version}: version, plist and source checks passed")
+            PY
+
+workflows:
+  main:
+    jobs:
+      - checks
