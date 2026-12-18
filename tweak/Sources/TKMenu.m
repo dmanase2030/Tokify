@@ -1,4 +1,5 @@
 #import "TKMenu.h"
+#import <math.h>
 #import "TKData.h"
 #import "TKSettings.h"
 #import "TKFeatures.h"
@@ -98,11 +99,13 @@ static void TKStylePill(UIButton *button, UIColor *fill) {
   cfg.baseForegroundColor = TKOnFill(fill);
   cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
   cfg.title = [button titleForState:UIControlStateNormal];
+  __weak UIButton *weakButton = button;
   cfg.titleTextAttributesTransformer =
       ^NSDictionary<NSAttributedStringKey, id> *(
           NSDictionary<NSAttributedStringKey, id> *attrs) {
     NSMutableDictionary *next = [attrs mutableCopy];
-    next[NSFontAttributeName] = button.titleLabel.font;
+    if (weakButton.titleLabel.font)
+      next[NSFontAttributeName] = weakButton.titleLabel.font;
     next[NSForegroundColorAttributeName] = TKOnFill(fill);
     return next;
   };
@@ -989,8 +992,17 @@ static UIView *TKLogoTile(CGFloat size) {
   self.query = [field.text stringByTrimmingCharactersInSet:
       NSCharacterSet.whitespaceCharacterSet];
   self.searchClear.hidden = !field.text.length;
-  [self rebuild];
-  self.scrollView.contentOffset = CGPointZero;
+  // Beta 15: debounce. Rebuilding the whole menu per keystroke is
+  // layout churn that can hang/crash on fast typing.
+  static NSInteger searchGeneration;
+  NSInteger generation = ++searchGeneration;
+  __weak typeof(self) weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (generation != searchGeneration || !weakSelf) return;
+    [weakSelf rebuild];
+    weakSelf.scrollView.contentOffset = CGPointZero;
+  });
 }
 - (void)clearSearchTapped {
   self.searchField.text = @"";
@@ -1017,11 +1029,23 @@ static UIView *TKLogoTile(CGFloat size) {
   [self.cards removeAllObjects];
 }
 - (void)rebuild {
-  CGFloat offset = self.scrollView.contentOffset.y;
-  [self clearStack];
-  if (self.sectionID) [self buildSection];
-  else [self buildHome];
-  self.scrollView.contentOffset = CGPointMake(0, offset);
+  // Beta 15: never stack rebuilds (search + toggle + toast paths).
+  static BOOL rebuilding;
+  if (rebuilding) return;
+  rebuilding = YES;
+  @try {
+    CGFloat offset = self.scrollView.contentOffset.y;
+    [self clearStack];
+    if (self.sectionID) [self buildSection];
+    else [self buildHome];
+    CGFloat maxOffset = MAX(0, self.scrollView.contentSize.height -
+                               self.scrollView.bounds.size.height);
+    self.scrollView.contentOffset =
+        CGPointMake(0, MIN(MAX(0, offset), maxOffset));
+  } @catch (NSException *e) {
+    NSLog(@"[Tokify] menu rebuild failed: %@ %@", e.name, e.reason);
+  }
+  rebuilding = NO;
 }
 
 - (UIView *)cardView:(UIColor *)background radius:(CGFloat)radius {
@@ -1060,8 +1084,12 @@ static UIView *TKLogoTile(CGFloat size) {
   foot.textAlignment = NSTextAlignmentCenter;
   [self.stack addArrangedSubview:foot];
 
-  if ([TKSettings.shared boolForKey:@"fun.zeroGravity"]) {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self applyGravityAnimated:YES]; });
+  if ([TKSettings.shared boolForKey:@"fun.zeroGravity"] && !self.query.length) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!weakSelf.view.window || weakSelf.query.length) return;
+      [weakSelf applyGravityAnimated:YES];
+    });
   }
 }
 
@@ -1812,7 +1840,12 @@ static UIView *TKLogoTile(CGFloat size) {
     [self toast:[NSString stringWithFormat:@"%@: %@", row[@"title"], value]];
   }];
 }
-- (void)dismissSheet { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)dismissSheet {
+  // Beta 15: if the sheet already went away, dismissing self would
+  // forward to the presenting VC and close the whole menu.
+  if (!self.presentedViewController) return;
+  [self dismissViewControllerAnimated:YES completion:nil];
+}
 
 - (void)actionTapped:(NSString *)key {
   if ([key isEqualToString:@"export.exportSettings"]) {
@@ -1961,11 +1994,14 @@ static UIView *TKLogoTile(CGFloat size) {
 
 // ------------------------------------------------------- bookmarks / stats
 - (NSString *)durationText:(double)seconds {
-  if (seconds < 60) return [NSString stringWithFormat:@"%ds", (int)seconds];
-  if (seconds < 3600)
-    return [NSString stringWithFormat:@"%dm", (int)(seconds / 60)];
-  return [NSString stringWithFormat:@"%dh %dm", (int)(seconds / 3600),
-          (int)((seconds - (int)(seconds / 3600) * 3600) / 60)];
+  if (!isfinite(seconds) || seconds < 0) seconds = 0;
+  if (seconds > 86400.0 * 365) seconds = 86400.0 * 365;
+  long long total = (long long)seconds;
+  if (total < 60) return [NSString stringWithFormat:@"%llds", total];
+  if (total < 3600)
+    return [NSString stringWithFormat:@"%lldm", total / 60];
+  return [NSString stringWithFormat:@"%lldh %lldm", total / 3600,
+          (total % 3600) / 60];
 }
 - (void)diagnosticsSheet {
   NSString *text = TKFeaturesDiagnostics();
@@ -2364,7 +2400,10 @@ static UIView *TKLogoTile(CGFloat size) {
 }
 - (void)textEditorSaved:(UIButton *)sender {
   UITextView *text = [self findEditorTextView:self.presentedViewController.view];
+  if (!text) return; // never wipe stored text on a missing editor
   NSString *value = text.text ?: @"";
+  if (value.length > 20000) value = [value substringToIndex:20000];
+  if (!sender.accessibilityIdentifier.length) return;
   [NSUserDefaults.standardUserDefaults setObject:value
                                           forKey:sender.accessibilityIdentifier];
   [[NSNotificationCenter defaultCenter]
@@ -2489,7 +2528,11 @@ static UIView *TKLogoTile(CGFloat size) {
   NSURL *url = urls.firstObject;
   if (!url) return;
   BOOL scoped = [url startAccessingSecurityScopedResource];
-  NSData *data = [NSData dataWithContentsOfURL:url];
+  // Beta 15: refuse huge files before reading them into memory.
+  NSNumber *size = nil;
+  [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+  NSData *data = (size && size.longLongValue > 2000000)
+      ? nil : [NSData dataWithContentsOfURL:url];
   if (scoped) [url stopAccessingSecurityScopedResource];
   id payload = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
   BOOL ok = [TKSettings.shared importPayload:payload];
@@ -2571,7 +2614,8 @@ static UIView *TKLogoTile(CGFloat size) {
     ]];
   }
   self.gravityReset.hidden = NO;
-  [self.cards enumerateObjectsUsingBlock:^(UIView *card, NSUInteger i, BOOL *stop) {
+  NSArray<UIView *> *cards = [self.cards copy];
+  [cards enumerateObjectsUsingBlock:^(UIView *card, NSUInteger i, BOOL *stop) {
     double seed = sin(i * 127.1 + 311.7) * 43758.5453;
     double r1 = fabs(sin(seed + 74.7) * 10000); r1 -= floor(r1);
     double r2 = fabs(sin(seed + 149.4) * 10000); r2 -= floor(r2);
@@ -2582,9 +2626,10 @@ static UIView *TKLogoTile(CGFloat size) {
     CGAffineTransform fall = CGAffineTransformConcat(
         CGAffineTransformMakeRotation(rot), CGAffineTransformMakeTranslation(dx, dy));
     if (animated && ![self reduceMotion]) {
+      __weak UIView *weakCard = card;
       [UIView animateWithDuration:1.15 delay:i * 0.035
            usingSpringWithDamping:0.72 initialSpringVelocity:0.4 options:0
-                       animations:^{ card.transform = fall; } completion:nil];
+                       animations:^{ weakCard.transform = fall; } completion:nil];
     } else {
       card.transform = fall;
     }

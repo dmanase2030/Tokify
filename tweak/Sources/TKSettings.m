@@ -1,7 +1,8 @@
 #import "TKSettings.h"
 #import "TKData.h"
+#import <math.h>
 
-NSString *const TKVersion = @"1.0.0-beta.14";
+NSString *const TKVersion = @"1.0.0-beta.15";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -11,6 +12,14 @@ NSString *const TKVersion = @"1.0.0-beta.14";
 @implementation TKSettings {
   NSInteger _batchDepth;
   BOOL _batchDirty;
+  // Beta 15: hot hooks read settings per label/scroll frame. Cache
+  // resolved values; every write through TKSettings invalidates.
+  NSMutableDictionary<NSString *, id> *_valueCache;
+  NSMutableSet<NSString *> *_seenCache;
+  NSInteger _seenPending;
+  NSString *_accentCache;
+  double _saturationCache;
+  BOOL _saturationCached;
 }
 - (void)postSettingsChanged {
   if (_batchDepth > 0) { _batchDirty = YES; return; }
@@ -38,6 +47,14 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.15": @[
+      @{@"icon": @"shield", @"title": @"Crash overhaul",
+        @"description": @"The heavy machinery was rebuilt lean: scrolling no longer queues thousands of checks, cells no longer trigger full applies, and settings reads are cached instead of scanning every row. Same features, far less work per frame."},
+      @{@"icon": @"wrench.and.screwdriver", @"title": @"Dangling targets fixed",
+        @"description": @"Gesture and creator-bar targets were being replaced while old buttons still pointed at them. One shared target each now, so taps cannot hit a deallocated object."},
+      @{@"icon": @"stethoscope", @"title": @"Crash breadcrumbs",
+        @"description": @"About > Diagnostics now shows the last 20 events (launch, stage, menu, apply, background) plus last apply time. If it ever crashes again, one screenshot shows exactly what happened before it."},
+    ],
     @"1.0.0-beta.14": @[
       @{@"icon": @"eye.slash", @"title": @"Hide tabs stays hidden",
         @"description": @"Hide top tabs and Hide Shop now re-assert on every apply. TikTok was resetting them as you scroll and Tokify never hid them again. The whole tab control hides, not just its label."},
@@ -180,41 +197,70 @@ NSString *const TKVersion = @"1.0.0-beta.14";
 - (NSString *)fullKey:(NSString *)key { return [@"tokify." stringByAppendingString:key]; }
 
 - (id)defaultForKey:(NSString *)key {
-  NSArray<NSString *> *parts = [key componentsSeparatedByString:@"."];
-  if (parts.count != 2) return nil;
-  for (NSDictionary *section in TKData.sections) {
-    if (![section[@"id"] isEqualToString:parts[0]]) continue;
-    for (NSDictionary *row in section[@"rows"])
-      if ([row[@"key"] isEqualToString:parts[1]]) return row[@"default"];
+  // Beta 15: defaults map built once. Before, EVERY bool/string read
+  // scanned all 17 sections / 110 rows — and hot hooks read settings
+  // for every label and scroll frame in TikTok.
+  static NSDictionary<NSString *, id> *defaultsMap;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    for (NSDictionary *section in TKData.sections)
+      for (NSDictionary *row in section[@"rows"]) {
+        NSString *full = [NSString stringWithFormat:@"%@.%@",
+            section[@"id"], row[@"key"]];
+        if (row[@"default"]) map[full] = row[@"default"];
+      }
+    defaultsMap = [map copy];
+  });
+  return key ? defaultsMap[key] : nil;
+}
+- (id)cachedValueForKey:(NSString *)key {
+  @synchronized (self) {
+    if (!_valueCache) _valueCache = [NSMutableDictionary dictionary];
+    id cached = _valueCache[key ?: @""];
+    if (cached) return cached == NSNull.null ? nil : cached;
+    id stored = key ? [self.defaults objectForKey:[self fullKey:key]] : nil;
+    id value = stored ?: [self defaultForKey:key];
+    _valueCache[key ?: @""] = value ?: NSNull.null;
+    return value;
   }
-  return nil;
+}
+- (void)invalidateCacheForKey:(NSString *)key {
+  @synchronized (self) {
+    if (key) [_valueCache removeObjectForKey:key];
+    else [_valueCache removeAllObjects];
+  }
 }
 
 - (BOOL)boolForKey:(NSString *)key {
-  id stored = [self.defaults objectForKey:[self fullKey:key]];
-  if ([stored isKindOfClass:NSNumber.class]) return [stored boolValue];
-  id def = [self defaultForKey:key];
-  return [def isKindOfClass:NSNumber.class] ? [def boolValue] : NO;
+  id value = [self cachedValueForKey:key];
+  return [value isKindOfClass:NSNumber.class] ? [value boolValue] : NO;
 }
 - (void)setBool:(BOOL)value forKey:(NSString *)key {
+  if (!key) return;
   [self.defaults setBool:value forKey:[self fullKey:key]];
+  [self invalidateCacheForKey:key];
   [self postSettingsChanged];
 }
 - (NSString *)stringForKey:(NSString *)key {
-  id stored = [self.defaults objectForKey:[self fullKey:key]];
-  if ([stored isKindOfClass:NSString.class]) return stored;
-  id def = [self defaultForKey:key];
-  return [def isKindOfClass:NSString.class] ? def : @"";
+  id value = [self cachedValueForKey:key];
+  return [value isKindOfClass:NSString.class] ? value : @"";
 }
 - (void)setString:(NSString *)value forKey:(NSString *)key {
+  if (!key) return;
   [self.defaults setObject:value ?: @"" forKey:[self fullKey:key]];
+  [self invalidateCacheForKey:key];
   [self postSettingsChanged];
 }
 
 - (NSString *)accentHex {
+  @synchronized (self) { if (_accentCache) return _accentCache; }
   NSString *stored = [self.defaults stringForKey:@"tokify.accent"];
   NSString *clean = [TKSettings normalizedHex:stored];
-  if (!clean) return @"#8fe3a8"; // never black/white from a bad value
+  if (!clean) {
+    @synchronized (self) { _accentCache = @"#8fe3a8"; }
+    return @"#8fe3a8"; // never black/white from a bad value
+  }
   // Beta 11 one-time repair: the Minimal preset used to overwrite the
   // accent with white (#f4f6f4), washing the whole menu monochrome
   // even on the Mint theme (Dieu's beta 10 screenshot: Appearance
@@ -235,26 +281,42 @@ NSString *const TKVersion = @"1.0.0-beta.14";
       if (self.saturation == 70) self.saturation = 100;
       [self.defaults synchronize];
       NSLog(@"[Tokify] beta11 accent repair: white -> %@", restored);
+      @synchronized (self) { _accentCache = restored; }
       return restored;
     }
   }
+  @synchronized (self) { _accentCache = clean; }
   return clean;
 }
 - (void)setAccentHex:(NSString *)accentHex {
+  if (![accentHex isKindOfClass:NSString.class]) return;
   [self.defaults setObject:accentHex forKey:@"tokify.accent"];
+  @synchronized (self) { _accentCache = nil; }
 }
 - (NSString *)accentName {
   return [self.defaults stringForKey:@"tokify.accentName"] ?: @"Mint";
 }
 - (void)setAccentName:(NSString *)accentName {
+  if (![accentName isKindOfClass:NSString.class]) return;
   [self.defaults setObject:accentName forKey:@"tokify.accentName"];
 }
 - (double)saturation {
-  id stored = [self.defaults objectForKey:@"tokify.saturation"];
-  return [stored isKindOfClass:NSNumber.class] ? [stored doubleValue] : 100;
+  @synchronized (self) {
+    if (_saturationCached) return _saturationCache;
+    id stored = [self.defaults objectForKey:@"tokify.saturation"];
+    _saturationCache =
+        [stored isKindOfClass:NSNumber.class] ? [stored doubleValue] : 100;
+    _saturationCached = YES;
+    return _saturationCache;
+  }
 }
 - (void)setSaturation:(double)saturation {
-  [self.defaults setDouble:MAX(0, MIN(200, saturation)) forKey:@"tokify.saturation"];
+  double clean = isfinite(saturation) ? MAX(0, MIN(200, saturation)) : 100;
+  [self.defaults setDouble:clean forKey:@"tokify.saturation"];
+  @synchronized (self) {
+    _saturationCache = clean;
+    _saturationCached = YES;
+  }
 }
 
 + (NSArray<NSArray<NSString *> *> *)accents {
@@ -318,6 +380,7 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   return [TKSettings colorFromHex:hex ?: @"#090c0a"];
 }
 - (void)applyThemePack:(NSString *)name {
+  if (![name isKindOfClass:NSString.class]) return;
   NSDictionary *pack = TKSettings.themePacks[name];
   if (![pack isKindOfClass:NSDictionary.class]) return;
   [self beginBatch];
@@ -458,6 +521,7 @@ NSString *const TKVersion = @"1.0.0-beta.14";
 }
 
 - (BOOL)applyPreset:(NSString *)name {
+  if (![name isKindOfClass:NSString.class]) return NO;
   NSDictionary *bundle = TKSettings.presetBundles[name];
   if (![bundle isKindOfClass:NSDictionary.class]) return NO;
   NSString *oldAccent = self.accentHex;
@@ -498,7 +562,12 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   return NO;
 }
 - (void)saveCustomPreset {
-  [self.defaults setObject:self.exportPayload forKey:@"tokify.preset.custom"];
+  // Beta 15: strip customPreset from the payload. Storing the whole
+  // export nested the previous preset one level deeper every save,
+  // growing defaults without bound.
+  NSMutableDictionary *payload = [self.exportPayload mutableCopy];
+  [payload removeObjectForKey:@"customPreset"];
+  [self.defaults setObject:payload forKey:@"tokify.preset.custom"];
 }
 - (BOOL)hasCustomPreset {
   return [[self.defaults objectForKey:@"tokify.preset.custom"]
@@ -509,7 +578,6 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   if (![payload isKindOfClass:NSDictionary.class]) return NO;
   NSString *oldAccent = self.accentHex;
   BOOL ok = [self importPayload:payload];
-  [self postSettingsChanged];
   return ok && ![oldAccent isEqualToString:self.accentHex];
 }
 
@@ -553,17 +621,43 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   return clean;
 }
 - (void)recordVideoSeen:(NSString *)videoID {
-  if (!videoID.length) return;
-  [self rolloverSeenSnapshotIfNeeded];
-  NSMutableArray *seen = [[self.defaults arrayForKey:@"tokify.stats.seenIDs"]
-      mutableCopy] ?: [NSMutableArray array];
-  if ([seen containsObject:videoID]) return;
-  [seen addObject:videoID];
-  if (seen.count > 5000)
-    [seen removeObjectsInRange:NSMakeRange(0, seen.count - 4000)];
-  [self.defaults setObject:seen forKey:@"tokify.stats.seenIDs"];
-  [self.defaults setInteger:[self.defaults integerForKey:@"tokify.stats.videos"] + 1
-                     forKey:@"tokify.stats.videos"];
+  if (!videoID.length || videoID.length > 512) return;
+  // Beta 15: in-memory set + batched persistence. Before, every new
+  // model copied/scanned/rewrote an array of up to 5000 IDs in
+  // defaults, on the feed pipeline.
+  @synchronized (self) {
+    if (!_seenCache) {
+      NSArray *stored = [self.defaults arrayForKey:@"tokify.stats.seenIDs"];
+      _seenCache = [NSMutableSet set];
+      for (id item in stored ?: @[])
+        if ([item isKindOfClass:NSString.class]) [_seenCache addObject:item];
+    }
+    if ([_seenCache containsObject:videoID]) return;
+    [_seenCache addObject:videoID];
+    if (_seenCache.count > 5000) {
+      // Trim arbitrarily to 4000; stats are approximate by design.
+      while (_seenCache.count > 4000)
+        [_seenCache removeObject:_seenCache.anyObject];
+    }
+    _seenPending++;
+    [self.defaults setInteger:
+        [self.defaults integerForKey:@"tokify.stats.videos"] + 1
+                       forKey:@"tokify.stats.videos"];
+    if (_seenPending >= 25) {
+      _seenPending = 0;
+      [self rolloverSeenSnapshotIfNeeded];
+      [self.defaults setObject:_seenCache.allObjects
+                        forKey:@"tokify.stats.seenIDs"];
+    }
+  }
+}
+- (void)flushSeenIDs {
+  @synchronized (self) {
+    if (!_seenCache || _seenPending == 0) return;
+    _seenPending = 0;
+    [self.defaults setObject:_seenCache.allObjects
+                      forKey:@"tokify.stats.seenIDs"];
+  }
 }
 - (void)recordLike {
   [self.defaults setInteger:[self.defaults integerForKey:@"tokify.stats.likes"] + 1
@@ -575,6 +669,7 @@ NSString *const TKVersion = @"1.0.0-beta.14";
                       forKey:@"tokify.stats.sessionStart"];
 }
 - (void)statsSessionEnded {
+  [self flushSeenIDs];
   double start = [self.defaults doubleForKey:@"tokify.stats.sessionStart"];
   if (start <= 0) return;
   double current = MAX(0, NSDate.date.timeIntervalSince1970 - start);
@@ -585,9 +680,15 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   [self.defaults removeObjectForKey:@"tokify.stats.sessionStart"];
 }
 - (void)resetStats {
+  @synchronized (self) {
+    _seenCache = nil;
+    _seenPending = 0;
+  }
   for (NSString *key in @[@"tokify.stats.videos", @"tokify.stats.totalSeconds",
                           @"tokify.stats.likes", @"tokify.stats.longestSeconds",
-                          @"tokify.stats.seenIDs"])
+                          @"tokify.stats.seenIDs",
+                          @"tokify.stats.seenBeforeToday",
+                          @"tokify.stats.seenDay"])
     [self.defaults removeObjectForKey:key];
   // A live session keeps its start; only the counters reset.
 }
@@ -597,10 +698,13 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   if (!creator.length) return nil;
   NSDictionary *map = [self.defaults dictionaryForKey:@"tokify.speedByCreator"];
   id value = map[creator];
-  return [value isKindOfClass:NSNumber.class] ? value : nil;
+  if (![value isKindOfClass:NSNumber.class]) return nil;
+  double speed = [value doubleValue];
+  return (isfinite(speed) && speed >= 0.25 && speed <= 3) ? value : nil;
 }
 - (void)rememberSpeed:(float)speed forCreator:(NSString *)creator {
-  if (!creator.length || speed <= 0) return;
+  if (!creator.length || !isfinite(speed) || speed < 0.25 || speed > 3)
+    return;
   NSMutableDictionary *map =
       [[self.defaults dictionaryForKey:@"tokify.speedByCreator"] mutableCopy]
       ?: [NSMutableDictionary dictionary];
@@ -616,12 +720,34 @@ NSString *const TKVersion = @"1.0.0-beta.14";
 - (NSArray<NSDictionary *> *)bookmarks {
   NSArray *stored = [self.defaults arrayForKey:@"tokify.bookmarks"];
   NSMutableArray *clean = [NSMutableArray array];
-  for (id item in stored ?: @[])
-    if ([item isKindOfClass:NSDictionary.class]) [clean addObject:item];
+  for (id item in stored ?: @[]) {
+    if (![item isKindOfClass:NSDictionary.class]) continue;
+    // Beta 15: sanitize fields like import does. A stored NSNumber
+    // author/caption crashed .length / label / URL code in the sheet.
+    NSMutableDictionary *bookmark = [NSMutableDictionary dictionary];
+    for (NSString *field in @[@"link", @"author", @"caption", @"note"])
+      if ([item[field] isKindOfClass:NSString.class] &&
+          [item[field] length] <= 2000)
+        bookmark[field] = item[field];
+    if ([item[@"savedAt"] isKindOfClass:NSNumber.class])
+      bookmark[@"savedAt"] = item[@"savedAt"];
+    if (bookmark.count) [clean addObject:bookmark];
+    if (clean.count >= 500) break;
+  }
   return clean;
 }
 - (void)addBookmark:(NSDictionary *)bookmark {
   if (![bookmark isKindOfClass:NSDictionary.class]) return;
+  // Rebuild clean: non-plist values throw in setObject:forKey:.
+  NSMutableDictionary *cleanBookmark = [NSMutableDictionary dictionary];
+  for (NSString *field in @[@"link", @"author", @"caption", @"note"])
+    if ([bookmark[field] isKindOfClass:NSString.class] &&
+        [bookmark[field] length] <= 2000)
+      cleanBookmark[field] = bookmark[field];
+  if ([bookmark[@"savedAt"] isKindOfClass:NSNumber.class])
+    cleanBookmark[@"savedAt"] = bookmark[@"savedAt"];
+  if (!cleanBookmark.count) return;
+  bookmark = cleanBookmark;
   NSMutableArray *all = [self.bookmarks mutableCopy];
   // Same link twice is one bookmark; refresh it to the top instead.
   NSString *link = bookmark[@"link"];
@@ -670,6 +796,7 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   [self beginBatch];
   NSDictionary *toggles = payload[@"toggles"];
   NSDictionary *values = payload[@"values"];
+  if (![values isKindOfClass:NSDictionary.class]) values = @{};
   if (![toggles isKindOfClass:NSDictionary.class]) {
     [self endBatch];
     return NO;
@@ -688,13 +815,17 @@ NSString *const TKVersion = @"1.0.0-beta.14";
   if ([payload[@"accent"] isKindOfClass:NSString.class]) self.accentHex = payload[@"accent"];
   if ([payload[@"accentName"] isKindOfClass:NSString.class]) self.accentName = payload[@"accentName"];
   if ([payload[@"saturation"] isKindOfClass:NSNumber.class]) self.saturation = [payload[@"saturation"] doubleValue];
-  if ([payload[@"keywords"] isKindOfClass:NSString.class])
+  if ([payload[@"keywords"] isKindOfClass:NSString.class] &&
+      [payload[@"keywords"] length] <= 20000)
     [self.defaults setObject:payload[@"keywords"] forKey:@"tokify.keywords"];
-  if ([payload[@"draftNotes"] isKindOfClass:NSString.class])
+  if ([payload[@"draftNotes"] isKindOfClass:NSString.class] &&
+      [payload[@"draftNotes"] length] <= 20000)
     [self.defaults setObject:payload[@"draftNotes"] forKey:@"tokify.draftNotesList"];
-  if ([payload[@"commentKeywords"] isKindOfClass:NSString.class])
+  if ([payload[@"commentKeywords"] isKindOfClass:NSString.class] &&
+      [payload[@"commentKeywords"] length] <= 20000)
     [self.defaults setObject:payload[@"commentKeywords"] forKey:@"tokify.commentKeywords"];
-  if ([payload[@"commentHideWords"] isKindOfClass:NSString.class])
+  if ([payload[@"commentHideWords"] isKindOfClass:NSString.class] &&
+      [payload[@"commentHideWords"] length] <= 20000)
     [self.defaults setObject:payload[@"commentHideWords"] forKey:@"tokify.commentHideWords"];
   if ([payload[@"blockedCreators"] isKindOfClass:NSString.class])
     [self.defaults setObject:payload[@"blockedCreators"]
@@ -714,17 +845,46 @@ NSString *const TKVersion = @"1.0.0-beta.14";
       if (![item isKindOfClass:NSDictionary.class]) continue;
       NSMutableDictionary *bookmark = [NSMutableDictionary dictionary];
       for (NSString *field in @[@"link", @"author", @"caption", @"note"])
-        if ([item[field] isKindOfClass:NSString.class])
+        if ([item[field] isKindOfClass:NSString.class] &&
+            [item[field] length] <= 2000)
           bookmark[field] = item[field];
       if ([item[@"savedAt"] isKindOfClass:NSNumber.class])
         bookmark[@"savedAt"] = item[@"savedAt"];
       if (bookmark.count) [clean addObject:bookmark];
+      if (clean.count >= 500) break;
     }
     [self.defaults setObject:clean forKey:@"tokify.bookmarks"];
   }
-  if ([payload[@"customPreset"] isKindOfClass:NSDictionary.class] &&
-      [payload[@"customPreset"] count])
-    [self.defaults setObject:payload[@"customPreset"] forKey:@"tokify.preset.custom"];
+  if ([payload[@"customPreset"] isKindOfClass:NSDictionary.class]) {
+    // Rebuild from known shapes only: arbitrary nested JSON must
+    // never reach defaults (non-plist values crash setObject:).
+    NSDictionary *preset = payload[@"customPreset"];
+    NSMutableDictionary *cleanPreset = [NSMutableDictionary dictionary];
+    if ([preset[@"toggles"] isKindOfClass:NSDictionary.class]) {
+      NSMutableDictionary *t = [NSMutableDictionary dictionary];
+      for (id k in preset[@"toggles"])
+        if ([k isKindOfClass:NSString.class] &&
+            [preset[@"toggles"][k] isKindOfClass:NSNumber.class])
+          t[k] = preset[@"toggles"][k];
+      cleanPreset[@"toggles"] = t;
+    }
+    if ([preset[@"values"] isKindOfClass:NSDictionary.class]) {
+      NSMutableDictionary *v = [NSMutableDictionary dictionary];
+      for (id k in preset[@"values"])
+        if ([k isKindOfClass:NSString.class] &&
+            [preset[@"values"][k] isKindOfClass:NSString.class] &&
+            [preset[@"values"][k] length] <= 200)
+          v[k] = preset[@"values"][k];
+      cleanPreset[@"values"] = v;
+    }
+    if (cleanPreset.count)
+      [self.defaults setObject:cleanPreset forKey:@"tokify.preset.custom"];
+  }
+  [self invalidateCacheForKey:nil];
+  @synchronized (self) {
+    _accentCache = nil;
+    _saturationCached = NO;
+  }
   [self postSettingsChanged];
   [self endBatch];
   return YES;
@@ -732,9 +892,12 @@ NSString *const TKVersion = @"1.0.0-beta.14";
 
 - (NSString *)shareCode {
   NSData *data = [NSJSONSerialization dataWithJSONObject:self.exportPayload options:0 error:nil];
+  if (!data) return @"";
   return [@"TOKIFY-" stringByAppendingString:[data base64EncodedStringWithOptions:0]];
 }
 - (BOOL)importShareCode:(NSString *)code {
+  if (![code isKindOfClass:NSString.class] || code.length > 2000000)
+    return NO;
   NSString *clean = [code stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if ([clean.uppercaseString hasPrefix:@"TOKIFY-"]) clean = [clean substringFromIndex:7];
   NSData *data = [[NSData alloc] initWithBase64EncodedString:clean options:0];
@@ -754,6 +917,12 @@ NSString *const TKVersion = @"1.0.0-beta.14";
                           @"tokify.speedByCreator", @"tokify.overlayPosition",
                           @"tokify.preset.custom"])
     [self.defaults removeObjectForKey:key];
+  [self invalidateCacheForKey:nil];
+  @synchronized (self) {
+    _accentCache = nil;
+    _saturationCached = NO;
+  }
+  [self postSettingsChanged];
   // tokify.whatsNew.seen is deliberately kept: resetting settings is not an update.
   // Bookmarks and watch stats are user data, not settings; they survive a
   // reset (About > Reset watch stats clears the counters).
