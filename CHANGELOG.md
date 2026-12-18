@@ -4,6 +4,26 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.4
+
+- **Presets** — Clean Feed, Creator, Minimal and Max Fun in one tap, plus
+  Save my preset / My preset for your own setup.
+- **Open it your way** — shake, two-finger tap or long-press the profile
+  tab instead of the floating button, which can now auto-hide to the edge.
+- **Bookmarks and watch stats** — a bookmark chip saves video links
+  (links only, never downloads); watch stats count videos, time, likes
+  and longest session on this phone only.
+- **Screenshot mode** — four-finger tap (or Hide interface > Start
+  screenshot mode) hides everything for a clean shot; two-finger tap or
+  30 seconds brings it back. Comment highlight/hide words, profile grid
+  columns/thumbnail shape and a seek amount picker join too.
+
+Beta 4 adds the eight features Dieu picked from suggestions, with the
+same defensive rules: guarded swizzles and hierarchy scans that silently
+no-op when a class or label is absent, defaults that do not change
+existing behaviour, and the mockup/TKData updated together (17 sections).
+Static-checked only; first compile and device test is the Codemagic build.
+
 ## 1.0.0-beta.3
 
 - **Every toggle works now** — upload dates by the username, your own

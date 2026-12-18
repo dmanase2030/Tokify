@@ -716,6 +716,15 @@ function versionLabel(v){
 /* ================= data ================= */
 /* row: [key, title, description, icon, type, default, options]  type: t=toggle p=picker a=action */
 var SECTIONS = [
+ { id:'presets', title:'Presets', desc:'clean, creator, minimal, fun', icon:'sliders', isNew:true,
+   sub:'One tap, a whole setup. Save your own, too.', rows:[
+   ['cleanFeed','Clean Feed','hide the noise, keep the videos','eyeOff','a'],
+   ['creator','Creator','posting tools, counts and dates on','pen','a'],
+   ['minimal','Minimal','just the video, almost nothing else','contrast','a'],
+   ['maxFun','Max Fun','everything loud, all at once','sparkles','a'],
+   ['myPreset','My preset','apply the setup you saved','note','a'],
+   ['savePreset','Save my preset','store the current setup as yours','save','a']
+ ]},
  { id:'features', title:'Features', desc:'scroll, confirm, copy', icon:'grid',
    sub:'The everyday stuff, tuned the way you like it.', rows:[
    ['autoScroll','Auto-scroll','moves to the next video when one ends','scroll','t',true],
@@ -727,7 +736,11 @@ var SECTIONS = [
    ['defaultTab','Default tab','where Tokify opens','home','p','For You',['Following','For You','Profile']],
    ['noPullRefresh','Disable pull-to-refresh','pulling down stops reloading the feed','refresh','t',false],
    ['exactCounts','Exact counts','12,408 likes instead of 12.4K','hash','t',false],
-   ['showDate','Show upload date','how long ago it was posted, by the username','file','t',false]
+   ['showDate','Show upload date','how long ago it was posted, by the username','file','t',false],
+   ['openGesture','Open Tokify with','how the menu opens','target','p','Floating button',['Floating button','Shake','Two-finger tap','Long-press profile tab']],
+   ['autoHideButton','Auto-hide button','the floating button fades to the edge','eyeOff','p','Never',['Never','3 seconds','5 seconds','10 seconds']],
+   ['bookmarkChip','Bookmark button','a small save chip on every video','note','t',false],
+   ['bookmarks','Bookmarks','saved video links, kept in Tokify','note','a']
  ]},
  { id:'appearance', title:'Appearance', desc:'accent, tab bar, profile', icon:'palette', isNew:true,
    sub:'Pick an accent and watch the whole app follow.', rows:[
@@ -737,7 +750,9 @@ var SECTIONS = [
    ['newTabBar','New tab bar','floating capsule, the tab opens under it','tabbar','t',true],
    ['adaptive','Adaptive interface','colours flow with the video on screen','contrast','t',false],
    ['captionSize','Caption size','how big video captions render','type','p','Default',['Small','Default','Large','Extra large']],
-   ['buttonOpacity','Button opacity','the right rail, faded to taste','opacity','p','100%',['60%','80%','100%']]
+   ['buttonOpacity','Button opacity','the right rail, faded to taste','opacity','p','100%',['60%','80%','100%']],
+   ['profileColumns','Profile grid columns','how many videos across a profile','grid','p','Default',['Default','3','4','5']],
+   ['profileThumb','Profile thumbnail shape','square or tall profile thumbnails','image','p','Default',['Default','Square','Tall']]
  ]},
  { id:'playback', title:'Playback', desc:'speed, loop, gestures', icon:'play',
    sub:'How videos play, loop and respond to your thumb.', rows:[
@@ -747,7 +762,8 @@ var SECTIONS = [
    ['sleepTimer','Sleep timer','Tokify closes itself after a while','bell','p','Off',['Off','15 min','30 min','60 min']],
    ['startMuted','Start muted','open quiet, tap for sound','mute','t',false],
    ['seekGestures','Seek gestures','double-tap the sides to skip','seek','t',true],
-   ['volumeGesture','Volume gesture','slide the right edge for volume','volume','t',false]
+   ['volumeGesture','Volume gesture','slide the right edge for volume','volume','t',false],
+   ['seekAmount','Seek amount','how far a double-tap side skip jumps','seek','p','10 seconds',['5 seconds','10 seconds','15 seconds','30 seconds']]
  ]},
  { id:'feed', title:'Feed', desc:'hide LIVE, filters, comments', icon:'layers',
    sub:'Shape the For You page around what you actually watch.', rows:[
@@ -757,7 +773,9 @@ var SECTIONS = [
    ['keywordFilter','Keyword filter','videos matching your words get skipped','filter','p','3 words',['Off','3 words','10 words','Custom list']],
    ['keywordList','Keyword list','your words, comma separated','list','a'],
    ['translucentComments','Translucent comments','see the video through the comment sheet','comment','t',true],
-   ['commentSize','Comment text size','bigger or smaller comment text','type','p','Default',['Small','Default','Large']]
+   ['commentSize','Comment text size','bigger or smaller comment text','type','p','Default',['Small','Default','Large']],
+   ['commentKeywords','Highlight comments','words that light comments up in accent','comment','a'],
+   ['commentHideWords','Hide comments with','words that blank a comment out','eyeOff','a']
  ]},
  { id:'avatar', title:'Avatar', desc:'shape, outline, rings', icon:'user',
    sub:'Profile pictures, your shape and your colours.', rows:[
@@ -810,7 +828,9 @@ var SECTIONS = [
    ['cleanMode','Clean mode','long-press to hide everything at once','sparkles','t',true],
    ['hideTabs','Hide top tabs','Following / For You, out of the way','capsule','t',false],
    ['hideRail','Hide right rail','like, comment and share, hidden','rail','t',false],
-   ['hideCaption','Hide caption','no username, no caption, just video','caption','t',false]
+   ['hideCaption','Hide caption','no username, no caption, just video','caption','t',false],
+   ['screenshotMode','Screenshot mode','four-finger tap hides everything for a clean shot','eye','t',false],
+   ['startScreenshot','Start screenshot mode','hide it all now, two-finger tap brings it back','eye','a']
  ]},
  { id:'animations', title:'Animations', desc:'bounce, stagger, motion', icon:'waves',
    sub:'How things move when you touch them.', rows:[
@@ -837,7 +857,9 @@ var SECTIONS = [
    sub:'Tokify 1.0.0, beta 1. Built by Dieu.', rows:[
    ['whatsNew',"What's new",'the highlights for this version','sparkles','a'],
    ['version','Version','the build you are running','award','a'],
-   ['replaySetup','Replay setup','see the first-load sheet again','refresh','a']
+   ['replaySetup','Replay setup','see the first-load sheet again','refresh','a'],
+   ['watchStats','Watch stats','your numbers, on this phone only — nothing leaves it','hash','a'],
+   ['resetStats','Reset watch stats','every counter back to zero','trash','a']
  ]}
 ];
 
@@ -1367,6 +1389,7 @@ screenEl.addEventListener('click', function(e){
     else if (k === 'export.reset') resetSheet();
     else if (k === 'about.whatsNew' || k === 'about.replaySetup') whatsNew();
     else if (k === 'about.version') toast('Tokify ' + versionLabel());
+    else { var f2 = findRow(k); toast(f2 ? f2.row[1] : 'Tokify'); }
     return;
   }
   if ((el = e.target.closest('[data-accent]'))) {

@@ -2,11 +2,11 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 3**, built by Dieu.
+request. Version **1.0.0 beta 4**, built by Dieu.
 
 The menu matches the approved mockup in `docs/mockup.html` — dark green-black,
 mint accent, scalloped icon badges, 2-column section cards, seal toggles,
-Done pill, 16 sections, search across every setting, picker sheets, a live
+Done pill, 17 sections, search across every setting, picker sheets, a live
 Appearance preview, and zero gravity in Fun. Icons only, no emoji in the UI.
 
 Tap the floating Tokify button in TikTok to open the menu. Drag it anywhere;
@@ -31,7 +31,7 @@ the same version. Replay it anytime from the BETA pill or About > What's new
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.3.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.4.ipa` as the build artifact.
 
 ### Locally
 
@@ -39,7 +39,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.3.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.4.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
@@ -49,19 +49,21 @@ Sign and install the built IPA with Feather, SideStore, or AltStore, the
 same way as any sideloaded app. On a jailbroken phone, install the `.deb`
 from `make package` instead.
 
-## Beta 3: what is wired, what is blocked
+## Beta 4: what is wired, what is blocked
 
 Honest list. Beta 2 wired the TikTok-internal features through defensive
 runtime discovery (`tweak/Sources/TKFeatures.m`): guarded swizzles and
 hierarchy scans that silently no-op when a class, label, or view is
 absent, so a TikTok update can disable a feature but never crash the app.
-Beta 3 wires everything beta 2 left stored-only. Nothing below was
-compile- or device-verified before this release — the first real test is
-the Codemagic build on Dieu's phone, and anything that does not fire
-there gets fixed from what the device shows.
+Beta 3 wires everything beta 2 left stored-only. Beta 4 adds presets,
+menu gestures, watch stats, bookmarks, comment tools, screenshot mode,
+profile grid and seek amount. Nothing below was compile- or
+device-verified before this release — the first real test is the
+Codemagic build on Dieu's phone, and anything that does not fire there
+gets fixed from what the device shows.
 
 **Wired** (menu, What's New, export/import, app lock, privacy cover and
-sleep timer from beta 1; the beta 2 list below; beta 3 additions marked)
+sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
 
 - Playback: speed (0.5x-2x, kept across videos), loop, hold for 2x,
   start muted, double-tap side seek (+/-10s, TikTok's like still fires),
@@ -122,6 +124,37 @@ sleep timer from beta 1; the beta 2 list below; beta 3 additions marked)
 - Like animation (cookie / burst / stars), button bounce, haptics off,
   reduce motion, ProMotion 120Hz display-link request, high contrast
   text over video, streamer mode also hides the username
+- Presets (beta 4): Clean Feed / Creator / Minimal / Max Fun one-tap
+  bundles of existing settings + accent, and Save my preset / My preset
+  for your own setup. Applying shows the restart banner when appearance
+  keys changed; export/reset make it reversible
+- Menu gestures (beta 4): open Tokify with the floating button (default),
+  shake, two-finger tap, or long-press the profile tab; choosing a
+  gesture hides the floating button. Auto-hide button fades it to the
+  edge after 3/5/10 seconds (default Never); tap the faded edge button
+  to bring it back
+- Watch stats (beta 4): videos watched (distinct videos seen in feed
+  models), time in app, likes given, longest session — About > Watch
+  stats, resettable, counted on this phone only and never exported
+- Bookmarks (beta 4): optional bookmark chip on every video saves the
+  video link + author + caption (canonical link built only from real
+  model id + author; if not discoverable, author/caption are saved and
+  the list says the link is unavailable — never fabricated). Features >
+  Bookmarks opens/copies/deletes; included in export/import. Links
+  only, no downloading
+- Comment tools (beta 4): Highlight comments / Hide comments with word
+  lists in Feed; matching comments get an accent background or are
+  blanked out, restored when the lists are emptied
+- Screenshot mode (beta 4): four-finger tap (toggle in Hide interface)
+  or Start screenshot mode hides rail, caption, top tabs, tab bar,
+  progress bar, bookmark chip and floating button; two-finger tap exits,
+  and it auto-restores after 30 seconds so it can never stay hidden
+- Profile grid (beta 4): 3/4/5 columns and Square/Tall thumbnails on
+  profile collection views only, scoped so the full-screen feed layout
+  is never touched; original size restored on Default. If TikTok sizes
+  cells through its delegate, this no-ops instead of fighting it
+- Seek amount (beta 4): double-tap side seek at 5/10/15/30 seconds,
+  default 10 (the previous behaviour)
 
 **Blocked, honestly** (the row stays, and the menu says why)
 
