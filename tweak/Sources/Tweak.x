@@ -13,30 +13,10 @@
 - (void)tkCloseMenu;
 @end
 
-// Window that only receives touches on the floating button itself.
-@interface TKPassthroughWindow : UIWindow
-@property (nonatomic, weak) UIView *touchView;
-@end
-@implementation TKPassthroughWindow
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-  UIView *hit = [super hitTest:point withEvent:event];
-  return hit == self.touchView ? hit : nil;
-}
-@end
-
-static TKPassthroughWindow *TKButtonWindow;
 static UIWindow *TKMenuWindow;
 static UIWindow *TKCoverWindow;
-static UIButton *TKFloatingButton;
-static BOOL TKButtonHiddenForSession;
 static BOOL TKUnlockedThisForeground;
 static NSTimer *TKSleepTimer;
-static NSTimer *TKAutoHideTimer;
-static BOOL TKButtonAutoHidden;
-static BOOL TKCleanModeOn;
-static BOOL TKScreenshotModeOn;
-static void TKRefreshButtonVisibility(void);
-static void TKScheduleAutoHide(void);
 
 static UIViewController *TKTopViewController(void) {
   UIViewController *vc = TKMenuWindow.rootViewController;
@@ -126,130 +106,6 @@ static void TKPresentMenuLocked(void) {
 }
 @end
 
-@interface TKButtonTarget : NSObject
-@end
-@implementation TKButtonTarget
-- (void)tap {
-  if (TKButtonAutoHidden) {
-    // Edge tap on the faded button brings it back; next tap opens.
-    TKButtonAutoHidden = NO;
-    TKRefreshButtonVisibility();
-    TKScheduleAutoHide();
-    return;
-  }
-  TKScheduleAutoHide();
-  if ([TKSettings.shared boolForKey:@"animations.haptics"])
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-  TKPresentMenu();
-}
-- (void)pan:(UIPanGestureRecognizer *)gesture {
-  CGPoint move = [gesture translationInView:TKButtonWindow];
-  TKFloatingButton.center = CGPointMake(TKFloatingButton.center.x + move.x,
-                                        TKFloatingButton.center.y + move.y);
-  [gesture setTranslation:CGPointZero inView:TKButtonWindow];
-  if (gesture.state == UIGestureRecognizerStateBegan) {
-    TKButtonAutoHidden = NO;
-    TKRefreshButtonVisibility();
-  }
-  if (gesture.state == UIGestureRecognizerStateEnded) {
-    TKScheduleAutoHide();
-    CGRect bounds = TKButtonWindow.bounds;
-    CGFloat x = TKFloatingButton.center.x < bounds.size.width / 2 ? 40 : bounds.size.width - 40;
-    CGFloat y = MAX(90, MIN(bounds.size.height - 110, TKFloatingButton.center.y));
-    [UIView animateWithDuration:0.3 animations:^{
-      TKFloatingButton.center = CGPointMake(x, y);
-    }];
-    [NSUserDefaults.standardUserDefaults setObject:@{@"x": @(x), @"y": @(y)}
-                                            forKey:@"tokify.buttonPosition"];
-  }
-}
-- (void)longPress:(UILongPressGestureRecognizer *)gesture {
-  if (gesture.state != UIGestureRecognizerStateBegan) return;
-  // Clean mode / hide until next launch.
-  TKButtonHiddenForSession = YES;
-  TKButtonWindow.hidden = YES;
-}
-@end
-
-static void TKInstallFloatingButton(void) {
-  if (TKButtonWindow || TKButtonHiddenForSession) return;
-  UIWindowScene *scene = nil;
-  for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-    if ([s isKindOfClass:UIWindowScene.class] &&
-        s.activationState == UISceneActivationStateForegroundActive)
-      scene = (UIWindowScene *)s;
-  if (!scene) return;
-  TKButtonWindow = [[TKPassthroughWindow alloc] initWithWindowScene:scene];
-  TKButtonWindow.windowLevel = UIWindowLevelAlert - 1;
-  TKButtonWindow.backgroundColor = UIColor.clearColor;
-  UIViewController *vc = [UIViewController new];
-  vc.view.backgroundColor = UIColor.clearColor;
-  TKButtonWindow.rootViewController = vc;
-
-  TKFloatingButton = [UIButton buttonWithType:UIButtonTypeCustom];
-  TKFloatingButton.backgroundColor = TKSettings.shared.accentColor;
-  TKFloatingButton.layer.cornerRadius = 17;
-  TKFloatingButton.layer.cornerCurve = kCACornerCurveContinuous;
-  TKFloatingButton.layer.shadowColor = UIColor.blackColor.CGColor;
-  TKFloatingButton.layer.shadowOpacity = 0.45;
-  TKFloatingButton.layer.shadowRadius = 14;
-  TKFloatingButton.layer.shadowOffset = CGSizeMake(0, 6);
-  [TKFloatingButton setImage:[UIImage systemImageNamed:@"music.note"] forState:UIControlStateNormal];
-  TKFloatingButton.tintColor = [TKSettings colorFromHex:@"#0d1a10"];
-  NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"tokify.buttonPosition"];
-  CGRect bounds = scene.coordinateSpace.bounds;
-  CGFloat x = saved ? [saved[@"x"] doubleValue] : bounds.size.width - 40;
-  CGFloat y = saved ? [saved[@"y"] doubleValue] : bounds.size.height * 0.62;
-  TKFloatingButton.frame = CGRectMake(0, 0, 54, 54);
-  TKFloatingButton.center = CGPointMake(x, y);
-  static TKButtonTarget *target;
-  target = [TKButtonTarget new];
-  [TKFloatingButton addTarget:target action:@selector(tap) forControlEvents:UIControlEventTouchUpInside];
-  [TKFloatingButton addGestureRecognizer:
-      [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(pan:)]];
-  UILongPressGestureRecognizer *hold =
-      [[UILongPressGestureRecognizer alloc] initWithTarget:target action:@selector(longPress:)];
-  hold.minimumPressDuration = 0.6;
-  [TKFloatingButton addGestureRecognizer:hold];
-  [vc.view addSubview:TKFloatingButton];
-  TKButtonWindow.touchView = TKFloatingButton;
-  TKButtonWindow.hidden = NO;
-  TKRefreshButtonVisibility();
-  TKScheduleAutoHide();
-}
-
-// Floating button visibility (beta 4): a non-button open gesture hides
-// it, clean/screenshot mode hide it, auto-hide fades it to the edge
-// (tap the faded edge button to bring it back).
-static void TKRefreshButtonVisibility(void) {
-  if (!TKButtonWindow) return;
-  BOOL gestureOpener = ![[TKSettings.shared
-      stringForKey:@"features.openGesture"]
-      isEqualToString:@"Floating button"];
-  TKButtonWindow.hidden = TKButtonHiddenForSession || gestureOpener ||
-                          TKCleanModeOn || TKScreenshotModeOn;
-  TKFloatingButton.alpha = TKButtonAutoHidden ? 0.18 : 1.0;
-}
-static void TKScheduleAutoHide(void) {
-  [TKAutoHideTimer invalidate];
-  TKAutoHideTimer = nil;
-  NSInteger seconds = [[TKSettings.shared
-      stringForKey:@"features.autoHideButton"] integerValue];
-  if (seconds <= 0) {
-    if (TKButtonAutoHidden) {
-      TKButtonAutoHidden = NO;
-      TKRefreshButtonVisibility();
-    }
-    return;
-  }
-  TKAutoHideTimer = [NSTimer scheduledTimerWithTimeInterval:seconds
-                                                     repeats:NO
-                                                       block:^(NSTimer *timer) {
-    TKButtonAutoHidden = YES;
-    TKRefreshButtonVisibility();
-  }];
-}
-
 static void TKArmSleepTimer(void) {
   [TKSleepTimer invalidate];
   TKSleepTimer = nil;
@@ -317,18 +173,10 @@ static void TKAuthenticateIfNeeded(void) {
   }
   dispatch_async(dispatch_get_main_queue(), ^{
     [[NSNotificationCenter defaultCenter]
-        addObserverForName:@"tokify.cleanMode"
-                    object:nil queue:NSOperationQueue.mainQueue
-                usingBlock:^(NSNotification *note) {
-      TKCleanModeOn = [note.object boolValue];
-      TKRefreshButtonVisibility();
-    }];
-    [[NSNotificationCenter defaultCenter]
         addObserverForName:@"tokify.screenshotMode"
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
-      TKScreenshotModeOn = [note.object boolValue];
-      if (TKScreenshotModeOn && TKMenuWindow) {
+      if ([note.object boolValue] && TKMenuWindow) {
         TKMenuWindow.hidden = YES;
         TKMenuWindow = nil;
         // Beta 11: this close path bypassed tkCloseMenu, leaving
@@ -336,33 +184,19 @@ static void TKAuthenticateIfNeeded(void) {
         // (screenshot hide itself never applied).
         TKFeaturesMenuClosed();
       }
-      TKRefreshButtonVisibility();
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:@"tokify.openMenu"
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
-      TKButtonAutoHidden = NO;
-      TKRefreshButtonVisibility();
-      TKScheduleAutoHide();
       TKPresentMenu();
-    }];
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:@"tokify.settingsChanged"
-                    object:nil queue:NSOperationQueue.mainQueue
-                usingBlock:^(NSNotification *note) {
-      TKButtonAutoHidden = NO;
-      TKRefreshButtonVisibility();
-      TKScheduleAutoHide();
-      if (TKFloatingButton)
-        TKFloatingButton.backgroundColor = TKSettings.shared.accentColor;
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
       static BOOL firstActive = YES;
-      // Stage 1 (button + menu) only after the feed settles; update
+      // Stage 1 (menu entries + gestures) only after the feed settles; update
       // launches wait longer. No hierarchy mutation before this.
       NSTimeInterval delay = firstActive
           ? (TKFeaturesUpdatePaused() ? 6.0 : 4.0) : 0.1;
@@ -370,8 +204,8 @@ static void TKAuthenticateIfNeeded(void) {
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
           (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @try {
-          TKInstallFloatingButton();
-          NSLog(@"[Tokify] stage 1: floating button installed");
+          TKFeaturesMenuEntriesReady();
+          NSLog(@"[Tokify] stage 1: menu entries ready (Settings/drawer/gestures)");
           TKFeaturesAnnounceUpdatePause();
           if (TKFeaturesSafeMode()) {
             NSLog(@"[Tokify] safe mode: app lock + sleep timer paused");
@@ -400,8 +234,8 @@ static void TKAuthenticateIfNeeded(void) {
           (int64_t)((TKFeaturesUpdatePaused() ? 6.0 : 4.0) * NSEC_PER_SEC)),
           dispatch_get_main_queue(), ^{
         @try {
-          TKInstallFloatingButton();
-          NSLog(@"[Tokify] stage 1: floating button installed (late load)");
+          TKFeaturesMenuEntriesReady();
+          NSLog(@"[Tokify] stage 1: menu entries ready (late load)");
           TKFeaturesAnnounceUpdatePause();
           if (TKFeaturesSafeMode()) {
             TKFeaturesAnnounceSafeMode();

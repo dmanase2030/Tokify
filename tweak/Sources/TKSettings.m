@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.11";
+NSString *const TKVersion = @"1.0.0-beta.12";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -38,6 +38,14 @@ NSString *const TKVersion = @"1.0.0-beta.11";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.12": @[
+      @{@"icon": @"eye.slash", @"title": @"Floating button removed",
+        @"description": @"The pink floating button is gone, as requested. Open Tokify from the card at the top of TikTok Settings, the Tokify row in the profile side drawer, or your open gesture (shake by default)."},
+      @{@"icon": @"hand.tap", @"title": @"Gesture opens it now",
+        @"description": @"Open Tokify with defaults to Shake. Two-finger tap and long-press profile tab are in Features. Gestures work in safe mode and right after an update too."},
+      @{@"icon": @"stethoscope", @"title": @"Entries in Diagnostics",
+        @"description": @"About > Diagnostics now counts Settings card and side drawer injections, so a missing entry names itself."},
+    ],
     @"1.0.0-beta.11": @[
       @{@"icon": @"bolt", @"title": @"Tweaks work in TikTok now",
         @"description": @"Hide rail, caption, tabs and Shop, tab bar style, accent colours and comments now re-apply as you scroll and when new videos load, not just once."},
