@@ -570,7 +570,7 @@
           </header>
           <div class="search" id="searchBox">
             <span id="searchIcon"></span>
-            <input id="searchInput" type="search" placeholder="Search all 111 settings" autocomplete="off" aria-label="Search all settings" />
+            <input id="searchInput" type="search" placeholder="Search all 110 settings" autocomplete="off" aria-label="Search all settings" />
             <button class="clear" id="searchClear" type="button" aria-label="Clear search"></button>
           </div>
         </div>
@@ -715,8 +715,16 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 /* Each release: bump VERSION and add its CHANGELOG entry. The What's New
    sheet then shows itself on first load of that version, and never again
    for it once dismissed. */
-var VERSION = '1.0.0-beta.11';
+var VERSION = '1.0.0-beta.12';
 var CHANGELOG = {
+  '1.0.0-beta.12': [
+    {icon:'eyeOff', title:'Floating button removed',
+     description:'The pink floating button is gone, as requested. Open Tokify from the card at the top of TikTok Settings, the Tokify row in the profile side drawer, or your open gesture (shake by default).'},
+    {icon:'target', title:'Gesture opens it now',
+     description:'Open Tokify with defaults to Shake. Two-finger tap and long-press profile tab are in Features. Gestures work in safe mode and right after an update too.'},
+    {icon:'stethoscope', title:'Entries in Diagnostics',
+     description:'About > Diagnostics now counts Settings card and side drawer injections, so a missing entry names itself.'}
+  ],
   '1.0.0-beta.11': [
     {icon:'bolt', title:'Tweaks work in TikTok now',
      description:'Hide rail, caption, tabs and Shop, tab bar style, accent colours and comments now re-apply as you scroll and when new videos load, not just once.'},
@@ -731,7 +739,7 @@ var CHANGELOG = {
     {icon:'sliders', title:'Settings, redone',
      description:'Every menu screen rebuilt: sticky search, a Done button that is always there, and plainer words on all 111 settings.'},
     {icon:'search', title:'Search that stays put',
-     description:'Search all 111 settings from the top bar. The keyboard and your place stay while you type.'},
+     description:'Search all 110 settings from the top bar. The keyboard and your place stay while you type.'},
     {icon:'palette', title:'Flat, in every theme',
      description:'No glow or gradients. Mint, Larpz Pink, Midnight, Sunset, Mono and custom accents all stay readable.'},
     {icon:'stethoscope', title:'Status up front',
@@ -827,8 +835,7 @@ var SECTIONS = [
    ['noPullRefresh','Disable pull-to-refresh','Stop pull-down from reloading the feed','refresh','t',false],
    ['exactCounts','Exact counts','Show 12,408 instead of 12.4K, where TikTok exposes the real count','hash','t',false],
    ['showDate','Show upload date','Show upload age by the username, where TikTok exposes it','file','t',false],
-   ['openGesture','Open Tokify with','Extra way to open this menu, besides the floating button','target','p','Floating button',['Floating button','Shake','Two-finger tap','Long-press profile tab']],
-   ['autoHideButton','Auto-hide button','Fade the floating button to the edge after a delay','eyeOff','p','Never',['Never','3 seconds','5 seconds','10 seconds']],
+   ['openGesture','Open Tokify with','Gesture that opens this menu, besides TikTok Settings and the side drawer','target','p','Shake',['Shake','Two-finger tap','Long-press profile tab']],
    ['bookmarkChip','Bookmark button','Show a small save chip on videos for Bookmarks','note','t',false],
    ['bookmarks','Bookmarks','Saved video links and notes, kept in Tokify','note','a'],
    ['settingsEntry','Tokify in TikTok menus','Show Tokify in TikTok Settings and the profile side drawer','grid','t',true],
@@ -1409,7 +1416,7 @@ function customAccentSheet(){
 
 /* ================= export / import / reset ================= */
 function settingsPayload(){
-  return { app:'Tokify', version:VERSION, beta:11, accent:state.accent, accentName:state.accentName,
+  return { app:'Tokify', version:VERSION, beta:12, accent:state.accent, accentName:state.accentName,
            saturation:state.saturation, toggles:state.toggles, values:state.values };
 }
 function applyPayload(p){
