@@ -15,7 +15,7 @@ TWEAK_NAME := Tokify
 
 Tokify_FILES := $(shell find Sources -name '*.m' -o -name '*.x' | sort)
 Tokify_CFLAGS := -fobjc-arc -ISources
-Tokify_FRAMEWORKS := UIKit QuartzCore UniformTypeIdentifiers LocalAuthentication CoreImage AVFoundation MediaPlayer Photos
+Tokify_FRAMEWORKS := UIKit QuartzCore UniformTypeIdentifiers LocalAuthentication CoreImage AVFoundation MediaPlayer Photos UserNotifications
 # Runtime swizzling instead of Substrate so the dylib has no extra
 # dependency inside the IPA.
 Tokify_LOGOS_DEFAULT_GENERATOR := internal

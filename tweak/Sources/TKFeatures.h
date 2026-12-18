@@ -2,7 +2,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Beta 2 feature layer: wires the TikTok-internal toggles beta 1 stored.
+// Beta 3 feature layer: wires every TikTok-internal toggle.
 // Everything here is defensive runtime discovery — guarded swizzles and
 // hierarchy scans that silently no-op when a class, label, or view is
 // absent, so a TikTok update can disable a feature but never crash the app.

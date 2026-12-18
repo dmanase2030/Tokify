@@ -3,6 +3,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <Photos/Photos.h>
+#import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -124,12 +125,104 @@ static void TKRememberCount(id raw) {
   }
 }
 
+// Upload dates learned from feed models, keyed by author + description
+// (and description alone). A date is only shown on an unambiguous match,
+// so a wrong date is never displayed next to a username.
+static NSMutableDictionary<NSString *, NSNumber *> *TKDateByKey;
+static NSMutableSet<NSString *> *TKAmbiguousDates;
+
+static void TKRememberDate(NSString *key, NSNumber *time) {
+  if (!key.length || !time) return;
+  if (!TKDateByKey) {
+    TKDateByKey = [NSMutableDictionary dictionary];
+    TKAmbiguousDates = [NSMutableSet set];
+  }
+  NSNumber *existing = TKDateByKey[key];
+  if (existing && llabs(existing.longLongValue - time.longLongValue) > 60) {
+    [TKAmbiguousDates addObject:key];
+    [TKDateByKey removeObjectForKey:key];
+  } else if (![TKAmbiguousDates containsObject:key]) {
+    TKDateByKey[key] = time;
+  }
+}
+
+static NSString *TKAuthorName(id aweme) {
+  id author = TKSafeKV(aweme, @"author");
+  for (NSString *key in @[@"uniqueId", @"nickname", @"shortId"]) {
+    id value = TKSafeKV(author, key);
+    if ([value isKindOfClass:NSString.class] && [value length])
+      return [[value stringByReplacingOccurrencesOfString:@"@" withString:@""]
+          lowercaseString];
+  }
+  return nil;
+}
+
+static NSString *TKAwemeDescription(id aweme) {
+  for (NSString *key in @[@"desc", @"description", @"caption"]) {
+    id value = TKSafeKV(aweme, key);
+    if ([value isKindOfClass:NSString.class] && [value length]) return value;
+  }
+  return nil;
+}
+
 static void TKLearnFromAweme(id aweme) {
   id stats = TKSafeKV(aweme, @"statistics");
-  if (!stats) return;
-  for (NSString *key in @[@"diggCount", @"commentCount", @"shareCount",
-                          @"playCount", @"collectCount", @"forwardCount"])
-    TKRememberCount(TKSafeKV(stats, key));
+  if (stats) {
+    for (NSString *key in @[@"diggCount", @"commentCount", @"shareCount",
+                            @"playCount", @"collectCount", @"forwardCount"])
+      TKRememberCount(TKSafeKV(stats, key));
+  }
+  NSNumber *time = nil;
+  for (NSString *key in @[@"createTime", @"create_time", @"createdAt"]) {
+    id value = TKSafeKV(aweme, key);
+    if ([value isKindOfClass:NSNumber.class]) { time = value; break; }
+  }
+  if (!time) return;
+  double seconds = time.doubleValue;
+  if (seconds > 1e12) seconds /= 1000.0; // milliseconds
+  double now = NSDate.date.timeIntervalSince1970;
+  if (seconds < 1420070400 || seconds > now + 86400) return; // sane range
+  NSNumber *stamp = @((long long)seconds);
+  NSString *desc = TKAwemeDescription(aweme);
+  NSString *author = TKAuthorName(aweme);
+  if (desc) TKRememberDate(desc, stamp);
+  if (desc && author)
+    TKRememberDate([author stringByAppendingFormat:@"\n%@", desc], stamp);
+}
+
+static NSString *TKRelativeDate(NSNumber *stamp) {
+  double age = NSDate.date.timeIntervalSince1970 - stamp.doubleValue;
+  if (age < 3600)
+    return age < 120 ? @"just now"
+                     : [NSString stringWithFormat:@"%dm ago", (int)(age / 60)];
+  if (age < 86400)
+    return [NSString stringWithFormat:@"%dh ago", (int)(age / 3600)];
+  if (age < 86400 * 30)
+    return [NSString stringWithFormat:@"%dd ago", (int)(age / 86400)];
+  if (age < 86400 * 365)
+    return [NSString stringWithFormat:@"%dmo ago", (int)(age / (86400 * 30))];
+  return [NSString stringWithFormat:@"%dy ago", (int)(age / (86400 * 365))];
+}
+
+// Keyword filter: the user's own word list (Feed > Keyword list), capped
+// by the picker. Empty list or Off = no filtering, ever.
+static NSArray<NSString *> *TKActiveKeywords(void) {
+  NSString *mode = TKPick(@"feed.keywordFilter");
+  if ([mode isEqualToString:@"Off"]) return @[];
+  NSString *raw = [NSUserDefaults.standardUserDefaults
+      stringForKey:@"tokify.keywords"] ?: @"";
+  NSMutableArray<NSString *> *words = [NSMutableArray array];
+  NSCharacterSet *seps =
+      [NSCharacterSet characterSetWithCharactersInString:@",\n"];
+  for (NSString *part in [raw componentsSeparatedByCharactersInSet:seps]) {
+    NSString *word = [[part stringByTrimmingCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+    if (word.length) [words addObject:word];
+  }
+  NSInteger cap = [mode integerValue]; // "3 words" / "10 words"
+  if (cap > 0 && (NSInteger)words.count > cap)
+    return [words subarrayWithRange:NSMakeRange(0, cap)];
+  return words;
 }
 
 // ------------------------------------------------------------ feed filtering
@@ -139,6 +232,7 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
   if (![list isKindOfClass:NSArray.class]) return list;
   BOOL hideLive = TKOn(@"feed.hideLive");
   BOOL hideSuggested = TKOn(@"feed.hideSuggested");
+  NSArray<NSString *> *keywords = TKActiveKeywords();
   NSMutableArray *kept = [NSMutableArray arrayWithCapacity:list.count];
   for (id aweme in list) {
     TKLearnFromAweme(aweme);
@@ -149,6 +243,13 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
       if (([isLive isKindOfClass:NSNumber.class] && [isLive boolValue]) ||
           ([type isKindOfClass:NSNumber.class] && [type integerValue] == 101))
         drop = YES;
+    }
+    if (!drop && keywords.count) {
+      NSString *haystack = [[NSString stringWithFormat:@"%@ %@",
+          TKAwemeDescription(aweme) ?: @"", TKAuthorName(aweme) ?: @""]
+          lowercaseString];
+      for (NSString *word in keywords)
+        if ([haystack containsString:word]) { drop = YES; break; }
     }
     if (!drop && hideSuggested) {
       NSString *name = NSStringFromClass([aweme class]);
@@ -483,6 +584,27 @@ static BOOL TKBypassConfirm;
       }
     }
   }
+  // Follow animation: spring + accent glow, never blocks the tap. When
+  // confirm-follow is on, this runs on the confirmed re-send instead.
+  if (events == UIControlEventTouchUpInside &&
+      TKOn(@"animations.followAnim") && !TKOn(@"animations.reduceMotion") &&
+      [self isKindOfClass:UIButton.class] && !TKIsTokifyView(self)) {
+    NSString *label = self.accessibilityLabel ?: @"";
+    if ([label containsString:@"Follow"] &&
+        ![label containsString:@"Following"]) {
+      UIView *button = self;
+      button.layer.shadowColor = TKSettings.shared.accentColor.CGColor;
+      button.layer.shadowRadius = 10;
+      button.layer.shadowOpacity = 0.9;
+      button.transform = CGAffineTransformMakeScale(1.35, 1.35);
+      [UIView animateWithDuration:0.45 delay:0
+          usingSpringWithDamping:0.45 initialSpringVelocity:0.7 options:0
+          animations:^{
+            button.transform = CGAffineTransformIdentity;
+            button.layer.shadowOpacity = 0;
+          } completion:nil];
+    }
+  }
   if (events == UIControlEventTouchDown && TKOn(@"animations.buttonBounce") &&
       [self isKindOfClass:UIButton.class] && !TKIsTokifyView(self) &&
       !TKOn(@"animations.reduceMotion")) {
@@ -728,6 +850,9 @@ static const void *TKOrigColorKey = &TKOrigColorKey;
 static const void *TKOrigRadiusKey = &TKOrigRadiusKey;
 static const void *TKOrigBorderKey = &TKOrigBorderKey;
 static const void *TKGestureKey = &TKGestureKey;
+static const void *TKOrigStyleKey = &TKOrigStyleKey;
+static const void *TKStaggerKey = &TKStaggerKey;
+static const void *TKCaptionTapKey = &TKCaptionTapKey;
 
 static void TKSetHiddenByTokify(UIView *view, BOOL hidden) {
   if (!view) return;
@@ -814,6 +939,202 @@ static void TKEnsureLongPress(UIView *view, SEL action) {
   [view addGestureRecognizer:press];
 }
 
+// ------------------------------------------------------------- motion blur
+// A low-alpha blur over the feed while it scrolls fast, fading on settle.
+// Driven by a setContentOffset swizzle on the paging scroll view (KVO on
+// a view TikTok may deallocate would be a crash risk); the overlay never
+// takes touches.
+@interface TKScrollWatcher : NSObject
+@property (nonatomic, weak) UIScrollView *scrollView;
+@property (nonatomic, strong) UIVisualEffectView *blur;
+@property (nonatomic) CGFloat lastOffset;
+@property (nonatomic) NSTimeInterval lastTime;
+@end
+@implementation TKScrollWatcher
+- (void)scrollViewDidScroll {
+  if (!TKOn(@"fun.motionBlur") || TKOn(@"animations.reduceMotion")) {
+    self.blur.alpha = 0;
+    return;
+  }
+  UIScrollView *scroll = self.scrollView;
+  UIWindow *window = TKAppWindow();
+  if (!scroll || !window) return;
+  NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+  CGFloat offset = scroll.contentOffset.y;
+  CGFloat velocity = now > self.lastTime
+      ? fabs(offset - self.lastOffset) / (now - self.lastTime) : 0;
+  self.lastOffset = offset;
+  self.lastTime = now;
+  if (!self.blur || self.blur.superview != window) {
+    [self.blur removeFromSuperview];
+    self.blur = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+    self.blur.frame = window.bounds;
+    self.blur.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.blur.userInteractionEnabled = NO;
+    self.blur.alpha = 0;
+    [window addSubview:self.blur];
+  }
+  CGFloat target = velocity > 1400 ? MIN(0.35, velocity / 9000.0) : 0;
+  [UIView animateWithDuration:target > 0 ? 0.08 : 0.3
+                   animations:^{ self.blur.alpha = target; }];
+}
+@end
+
+static TKScrollWatcher *TKWatcher(void) {
+  static TKScrollWatcher *watcher;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ watcher = [TKScrollWatcher new]; });
+  return watcher;
+}
+
+static void TKWatchFeedScroll(void) {
+  UIScrollView *feed = TKFeedScrollView();
+  TKScrollWatcher *watcher = TKWatcher();
+  if (!feed || watcher.scrollView == feed) return;
+  watcher.scrollView = feed;
+  watcher.lastOffset = feed.contentOffset.y;
+  watcher.lastTime = NSDate.date.timeIntervalSince1970;
+}
+
+@interface UIScrollView (TKMotionBlur)
+- (void)tk_setContentOffset:(CGPoint)offset;
+@end
+@implementation UIScrollView (TKMotionBlur)
+- (void)tk_setContentOffset:(CGPoint)offset {
+  [self tk_setContentOffset:offset];
+  if (TKOn(@"fun.motionBlur") && TKWatcher().scrollView == self)
+    [TKWatcher() scrollViewDidScroll];
+}
+@end
+
+// ------------------------------------------------------------- list stagger
+// Cells cascade in on first appearance. Delegate willDisplayCell belongs
+// to TikTok, so this rides didMoveToWindow on the cell classes instead.
+static void TKStaggerCell(UIView *cell) {
+  if (!cell.window || !TKOn(@"animations.listStagger") ||
+      TKOn(@"animations.reduceMotion") || TKIsTokifyView(cell) ||
+      objc_getAssociatedObject(cell, TKStaggerKey)) return;
+  objc_setAssociatedObject(cell, TKStaggerKey, @YES,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  CGFloat delay = MIN(0.3, MAX(0, cell.frame.origin.y) / 4000.0);
+  cell.alpha = 0;
+  cell.transform = CGAffineTransformMakeTranslation(0, 14);
+  [UIView animateWithDuration:0.35 delay:delay options:0 animations:^{
+    cell.alpha = 1;
+    cell.transform = CGAffineTransformIdentity;
+  } completion:nil];
+}
+
+@interface UITableViewCell (TKStagger)
+- (void)tk_didMoveToWindow;
+@end
+@implementation UITableViewCell (TKStagger)
+- (void)tk_didMoveToWindow {
+  [self tk_didMoveToWindow];
+  TKStaggerCell(self);
+}
+@end
+
+@interface UICollectionViewCell (TKStagger)
+- (void)tk_didMoveToWindow;
+@end
+@implementation UICollectionViewCell (TKStagger)
+- (void)tk_didMoveToWindow {
+  [self tk_didMoveToWindow];
+  // Full-screen feed cells are not lists; leave them alone.
+  if (self.bounds.size.height <= 260) TKStaggerCell(self);
+}
+@end
+
+// -------------------------------------------------------- captions always on
+// Defensive only: tap a caption control once per video, and only when its
+// label says captions are off. Never guess at internal defaults keys.
+static void TKApplyCaptions(UIView *view, UIWindow *window) {
+  if (!TKOn(@"accessibility.captionsAlways")) return;
+  if (![view isKindOfClass:UIButton.class] || view.alpha < 0.1 || view.hidden)
+    return;
+  NSString *label = [(view.accessibilityLabel ?: @"") lowercaseString];
+  BOOL captionControl = [label containsString:@"caption"] ||
+                        [label containsString:@"subtitle"];
+  BOOL looksOff = [label containsString:@"off"] ||
+                  [label containsString:@"turn on"] ||
+                  [label containsString:@"enable"];
+  if (!captionControl || !looksOff) return;
+  if (TKAncestorClassContains(view, @[@"Share", @"ActionSheet", @"Comment"]))
+    return;
+  CGRect frame = [view convertRect:view.bounds toView:window];
+  if (!CGRectIntersectsRect(frame, window.bounds)) return;
+  AVPlayerItem *item = TKCurrentPlayer.currentItem;
+  id lastItem = objc_getAssociatedObject(view, TKCaptionTapKey);
+  if (item && lastItem == item) return; // once per video
+  objc_setAssociatedObject(view, TKCaptionTapKey, item ?: @YES,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [(UIButton *)view sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
+// ---------------------------------------------------------- upload reminder
+// Daily local notification at 19:00. Permission is requested only when the
+// toggle is turned on; turning it off cancels the reminder.
+static BOOL TKReminderWasOn;
+static BOOL TKReminderStateKnown;
+
+static void TKScheduleReminder(void) {
+  UNUserNotificationCenter *center =
+      UNUserNotificationCenter.currentNotificationCenter;
+  UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+  content.title = @"Tokify";
+  content.body = @"A draft is waiting. Post it, or note why not.";
+  content.sound = UNNotificationSound.defaultSound;
+  NSDateComponents *when = [NSDateComponents new];
+  when.hour = 19;
+  when.minute = 0;
+  UNCalendarNotificationTrigger *trigger =
+      [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:when
+                                                                repeats:YES];
+  UNNotificationRequest *request =
+      [UNNotificationRequest requestWithIdentifier:@"tokify.uploadReminder"
+                                           content:content trigger:trigger];
+  [center addNotificationRequest:request withCompletionHandler:nil];
+}
+
+static void TKApplyUploadReminder(BOOL mayRequestPermission) {
+  BOOL on = TKOn(@"creator.uploadReminder");
+  UNUserNotificationCenter *center =
+      UNUserNotificationCenter.currentNotificationCenter;
+  if (!on) {
+    [center removePendingNotificationRequestsWithIdentifiers:
+        @[@"tokify.uploadReminder"]];
+    TKReminderWasOn = NO;
+    TKReminderStateKnown = YES;
+    return;
+  }
+  BOOL justTurnedOn = TKReminderStateKnown && !TKReminderWasOn;
+  TKReminderWasOn = YES;
+  TKReminderStateKnown = YES;
+  [center getNotificationSettingsWithCompletionHandler:
+      ^(UNNotificationSettings *settings) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      UNAuthorizationStatus status = settings.authorizationStatus;
+      if (status == UNAuthorizationStatusAuthorized ||
+          status == UNAuthorizationStatusProvisional) {
+        TKScheduleReminder();
+      } else if (status == UNAuthorizationStatusNotDetermined &&
+                 mayRequestPermission && justTurnedOn) {
+        [center requestAuthorizationWithOptions:
+                    UNAuthorizationOptionAlert | UNAuthorizationOptionSound
+            completionHandler:^(BOOL granted, NSError *error) {
+          if (granted)
+            dispatch_async(dispatch_get_main_queue(), ^{
+              TKScheduleReminder();
+            });
+        }];
+      }
+    });
+  }];
+}
+
 // ---------------------------------------------------------------- tab bar
 
 static __weak UITabBarController *TKTabController;
@@ -866,14 +1187,73 @@ static void TKApplyTabBar(void) {
     TKRemovedShopItem = nil;
     TKRemovedShopIndex = -1;
   }
-  static BOOL tabBarTintedByTokify;
-  if (TKOn(@"appearance.bgAccent")) {
-    tabs.tabBar.backgroundColor =
-        [TKSettings.shared.accentColor colorWithAlphaComponent:0.25];
-    tabBarTintedByTokify = YES;
-  } else if (tabBarTintedByTokify) {
-    tabs.tabBar.backgroundColor = nil;
-    tabBarTintedByTokify = NO;
+  // New tab bar / adaptive interface / backgrounds in accent. Originals
+  // are stored once and restored when everything is turned off. The bar
+  // itself is restyled in place (floating look, blur, accent) rather than
+  // moved, so TikTok's layout and hit areas stay exactly where they were.
+  UITabBar *bar = tabs.tabBar;
+  BOOL newTabBar = TKOn(@"appearance.newTabBar");
+  BOOL adaptive = TKOn(@"appearance.adaptive");
+  BOOL bgAccent = TKOn(@"appearance.bgAccent");
+  if (!objc_getAssociatedObject(bar, TKOrigStyleKey)) {
+    objc_setAssociatedObject(bar, TKOrigStyleKey, @[
+      bar.backgroundColor ?: NSNull.null, bar.tintColor ?: NSNull.null,
+      bar.unselectedItemTintColor ?: NSNull.null, @(bar.layer.cornerRadius),
+      @(bar.layer.borderWidth),
+      bar.layer.borderColor ? (__bridge id)bar.layer.borderColor : NSNull.null,
+      @(bar.clipsToBounds),
+      bar.standardAppearance ?: NSNull.null,
+      bar.scrollEdgeAppearance ?: NSNull.null,
+    ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (newTabBar || adaptive || bgAccent) {
+    UIColor *accent = TKSettings.shared.accentColor;
+    BOOL dark = bar.traitCollection.userInterfaceStyle !=
+                UIUserInterfaceStyleLight;
+    UITabBarAppearance *appearance = [UITabBarAppearance new];
+    [appearance configureWithDefaultBackground];
+    if (adaptive) {
+      appearance.backgroundEffect = [UIBlurEffect
+          effectWithStyle:dark ? UIBlurEffectStyleSystemThinMaterialDark
+                               : UIBlurEffectStyleSystemThinMaterialLight];
+      appearance.backgroundColor =
+          [accent colorWithAlphaComponent:dark ? 0.16 : 0.22];
+    } else if (newTabBar) {
+      appearance.backgroundEffect = [UIBlurEffect
+          effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+      appearance.backgroundColor =
+          [[TKSettings colorFromHex:@"#0d120e"] colorWithAlphaComponent:0.82];
+    } else {
+      appearance.backgroundColor = [accent colorWithAlphaComponent:0.25];
+    }
+    appearance.shadowColor = UIColor.clearColor;
+    bar.standardAppearance = appearance;
+    bar.scrollEdgeAppearance = appearance;
+    bar.backgroundColor = appearance.backgroundColor;
+    bar.tintColor = accent;
+    bar.unselectedItemTintColor =
+        [UIColor colorWithWhite:dark ? 1 : 0 alpha:0.65];
+    if (newTabBar) {
+      bar.layer.cornerRadius = 28;
+      bar.layer.cornerCurve = kCACornerCurveContinuous;
+      bar.layer.borderWidth = 1;
+      bar.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+      bar.clipsToBounds = YES;
+    }
+  } else {
+    NSArray *orig = objc_getAssociatedObject(bar, TKOrigStyleKey);
+    if (orig) {
+      bar.backgroundColor = orig[0] == NSNull.null ? nil : orig[0];
+      bar.tintColor = orig[1] == NSNull.null ? nil : orig[1];
+      bar.unselectedItemTintColor = orig[2] == NSNull.null ? nil : orig[2];
+      bar.layer.cornerRadius = [orig[3] doubleValue];
+      bar.layer.borderWidth = [orig[4] doubleValue];
+      bar.layer.borderColor =
+          orig[5] == NSNull.null ? nil : (__bridge CGColorRef)orig[5];
+      bar.clipsToBounds = [orig[6] boolValue];
+      bar.standardAppearance = orig[7] == NSNull.null ? nil : orig[7];
+      bar.scrollEdgeAppearance = orig[8] == NSNull.null ? nil : orig[8];
+    }
   }
   if (!TKDefaultTabApplied && tabs.viewControllers.count > 1) {
     TKDefaultTabApplied = YES;
@@ -948,6 +1328,30 @@ static void TKStyleAvatar(UIImageView *imageView) {
   if (TKOn(@"avatar.savePfp")) TKEnsureLongPress(imageView, @selector(saveAvatar:));
 }
 
+// Real gradient text: a gradient rendered to an image the size of the
+// label, used as a pattern colour. Regenerated when the label resizes.
+static UIColor *TKGradientColour(CGSize size) {
+  if (size.width < 8 || size.height < 4) return TKSettings.shared.accentColor;
+  UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+  CGContextRef ctx = UIGraphicsGetCurrentContext();
+  NSArray *colours = @[
+    (id)TKSettings.shared.accentColor.CGColor,
+    (id)[TKSettings colorFromHex:@"#25f4ee"].CGColor,
+    (id)[TKSettings colorFromHex:@"#ff5c8a"].CGColor,
+  ];
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGGradientRef gradient = CGGradientCreateWithColors(space,
+      (__bridge CFArrayRef)colours, NULL);
+  CGContextDrawLinearGradient(ctx, gradient, CGPointZero,
+      CGPointMake(size.width, 0), 0);
+  UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+  CGGradientRelease(gradient);
+  CGColorSpaceRelease(space);
+  UIGraphicsEndImageContext();
+  return image ? [UIColor colorWithPatternImage:image]
+               : TKSettings.shared.accentColor;
+}
+
 // ------------------------------------------------------------------- apply
 
 static BOOL TKCleanSessionOn;
@@ -956,6 +1360,7 @@ void TKFeaturesApply(void) {
   UIWindow *window = TKAppWindow();
   if (!window) return;
   TKApplyTabBar();
+  TKWatchFeedScroll();
 
   BOOL hideRail = TKOn(@"hide.hideRail") || TKCleanSessionOn;
   BOOL hideCaption = TKOn(@"hide.hideCaption") || TKCleanSessionOn;
@@ -986,12 +1391,16 @@ void TKFeaturesApply(void) {
     // Caption / bottom bar (username, description, music)
     if (TKClassContains(view, @[@"FeedBaseBottomBar", @"FeedBottomBar"])) {
       TKSetHiddenByTokify(view, hideCaption);
-      // Username label: first label in the bar.
+      // Username label: first label in the bar. The other labels are
+      // caption/music candidates for the upload-date lookup.
       __block UILabel *username = nil;
+      NSMutableArray<UILabel *> *barLabels = [NSMutableArray array];
       TKWalk(view, 0, ^(UIView *sub) {
-        if (!username && [sub isKindOfClass:UILabel.class] &&
-            ((UILabel *)sub).text.length > 1)
-          username = (UILabel *)sub;
+        if ([sub isKindOfClass:UILabel.class] &&
+            ((UILabel *)sub).text.length > 1) {
+          if (!username) username = (UILabel *)sub;
+          [barLabels addObject:(UILabel *)sub];
+        }
         if ([sub isKindOfClass:UILabel.class] && TKOn(@"features.copyDesc") &&
             ((UILabel *)sub).text.length > 12)
           TKEnsureLongPress(sub, @selector(copyLabel:));
@@ -1003,7 +1412,9 @@ void TKFeaturesApply(void) {
               username.textColor)
             objc_setAssociatedObject(username, TKOrigColorKey, username.textColor,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-          if (gradientName || ![nameColour isEqualToString:@"White"]) {
+          if (gradientName) {
+            username.textColor = TKGradientColour(username.bounds.size);
+          } else if (![nameColour isEqualToString:@"White"]) {
             UIColor *colour = TKSettings.shared.accentColor;
             if ([nameColour isEqualToString:@"Pink"])
               colour = [TKSettings colorFromHex:@"#ff5c8a"];
@@ -1016,21 +1427,77 @@ void TKFeaturesApply(void) {
             UIColor *orig = objc_getAssociatedObject(username, TKOrigColorKey);
             if (orig) username.textColor = orig;
           }
-          NSString *text = username.text;
-          BOOL hasBadge = [text hasSuffix:@" \u2713"];
-          if (nameBadge && !hasBadge && text.length)
-            username.text = [text stringByAppendingString:@" \u2713"];
-          else if (!nameBadge && hasBadge)
-            username.text = [text substringToIndex:text.length - 2];
+          // Badge + upload date suffixes. Strip ours first, then re-add
+          // what is currently on, so turning a toggle off restores the
+          // plain username and a reused cell never stacks suffixes.
+          NSString *text = username.text ?: @"";
+          NSRegularExpression *suffix = [NSRegularExpression
+              regularExpressionWithPattern:
+                  @"( \u2713)?( \u00b7 (just now|\\d+(m|h|d|mo|y) ago))?$"
+              options:0 error:nil];
+          NSString *base = [suffix stringByReplacingMatchesInString:text
+              options:0 range:NSMakeRange(0, text.length) withTemplate:@""];
+          NSMutableString *styled = [base mutableCopy];
+          if (nameBadge && base.length) [styled appendString:@" \u2713"];
+          if (TKOn(@"features.showDate") && base.length) {
+            NSString *author = [[base
+                stringByReplacingOccurrencesOfString:@"@" withString:@""]
+                lowercaseString];
+            NSMutableSet<NSNumber *> *matches = [NSMutableSet set];
+            for (UILabel *label in barLabels) {
+              if (label == username || !label.text.length) continue;
+              NSNumber *byPair = TKDateByKey[
+                  [author stringByAppendingFormat:@"\n%@", label.text]];
+              if (byPair) [matches addObject:byPair];
+              NSNumber *byDesc = TKDateByKey[label.text];
+              if (byDesc) [matches addObject:byDesc];
+            }
+            // Only an unambiguous single date is ever shown.
+            if (matches.count == 1)
+              [styled appendFormat:@" \u00b7 %@",
+                  TKRelativeDate(matches.anyObject)];
+          }
+          if (![styled isEqualToString:text]) username.text = styled;
         }
       }
       return;
     }
-    // Top Following / For You tabs
+    // Top Following / For You tabs: hide, or restyle onto a capsule pill.
     if (TKClassContains(view, @[@"FeedTabControl", @"FeedTopTab", @"HomeTabBar"])) {
       TKSetHiddenByTokify(view, hideTabs);
+      if (!objc_getAssociatedObject(view, TKOrigStyleKey)) {
+        objc_setAssociatedObject(view, TKOrigStyleKey, @[
+          view.backgroundColor ?: NSNull.null, @(view.layer.cornerRadius),
+          @(view.layer.borderWidth),
+          view.layer.borderColor ? (__bridge id)view.layer.borderColor
+                                 : NSNull.null,
+          @(view.clipsToBounds),
+        ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      }
+      if (TKOn(@"appearance.capsuleTabs")) {
+        view.backgroundColor = TKOn(@"appearance.adaptive")
+            ? [TKSettings.shared.accentColor colorWithAlphaComponent:0.22]
+            : [UIColor colorWithRed:0.03 green:0.05 blue:0.04 alpha:0.55];
+        view.layer.cornerRadius = MAX(14, view.bounds.size.height / 2);
+        view.layer.cornerCurve = kCACornerCurveContinuous;
+        view.layer.borderWidth = 1;
+        view.layer.borderColor =
+            [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        view.clipsToBounds = YES;
+      } else {
+        NSArray *orig = objc_getAssociatedObject(view, TKOrigStyleKey);
+        if (orig) {
+          view.backgroundColor = orig[0] == NSNull.null ? nil : orig[0];
+          view.layer.cornerRadius = [orig[1] doubleValue];
+          view.layer.borderWidth = [orig[2] doubleValue];
+          view.layer.borderColor =
+              orig[3] == NSNull.null ? nil : (__bridge CGColorRef)orig[3];
+          view.clipsToBounds = [orig[4] boolValue];
+        }
+      }
       return;
     }
+    TKApplyCaptions(view, window);
     // LIVE entry in the top bar area only (not live badges on videos)
     if (hideLive && [view isKindOfClass:UIButton.class]) {
       CGRect frame = [view convertRect:view.bounds toView:window];
@@ -1222,6 +1689,8 @@ void TKFeaturesInstall(void) {
   dispatch_once(&once, ^{
     TKExactCounts = [NSMutableDictionary dictionary];
     TKAmbiguousCounts = [NSMutableSet set];
+    TKDateByKey = [NSMutableDictionary dictionary];
+    TKAmbiguousDates = [NSMutableSet set];
 
     TKSwizzle(AVPlayer.class, @selector(play), @selector(tk_play), NO);
     TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
@@ -1251,6 +1720,12 @@ void TKFeaturesInstall(void) {
               @selector(tk_becomeFirstResponder), NO);
     TKSwizzle(UITextField.class, @selector(becomeFirstResponder),
               @selector(tk_becomeFirstResponder), NO);
+    TKSwizzle(UITableViewCell.class, @selector(didMoveToWindow),
+              @selector(tk_didMoveToWindow), NO);
+    TKSwizzle(UICollectionViewCell.class, @selector(didMoveToWindow),
+              @selector(tk_didMoveToWindow), NO);
+    TKSwizzle(UIScrollView.class, @selector(setContentOffset:),
+              @selector(tk_setContentOffset:), NO);
 
     // Feed response models, only where the class exists in this build.
     for (NSString *name in @[@"AWEAwemeResponseModel",
@@ -1274,6 +1749,7 @@ void TKFeaturesInstall(void) {
                 usingBlock:^(NSNotification *note) {
       AVPlayer *player = TKCurrentPlayer;
       if (player && player.rate > 0) player.rate = TKDesiredRate();
+      TKApplyUploadReminder(YES);
       TKFeaturesApply();
     }];
     [[NSNotificationCenter defaultCenter]
@@ -1281,6 +1757,7 @@ void TKFeaturesInstall(void) {
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
       TKInstallGestures();
+      TKApplyUploadReminder(NO);
       TKFeaturesApply();
     }];
   });
