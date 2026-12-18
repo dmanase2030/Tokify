@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <CoreImage/CoreImage.h>
+#import <stdlib.h>
 
 // Colours from the active theme pack (Mint = the original mockup palette).
 static UIColor *TKBG(void)      { return [TKSettings.shared themeColor:@"bg"]; }
@@ -1519,55 +1520,47 @@ static UIView *TKLogoTile(CGFloat size) {
 }
 
 - (UIView *)restartBanner {
+  // Beta 14: compact pill, not a full-width banner (Dieu: "make the
+  // restart now smaller"). One row: icon, short text, Restart, Later.
   UIView *banner = [UIView new];
   banner.accessibilityIdentifier = @"restartBanner";
   banner.hidden = YES;
   banner.backgroundColor = [TKAccent() colorWithAlphaComponent:0.12];
-  banner.layer.cornerRadius = 22;
+  banner.layer.cornerRadius = 999;
   banner.layer.cornerCurve = kCACornerCurveContinuous;
   banner.layer.borderWidth = 1;
   banner.layer.borderColor = [TKAccent() colorWithAlphaComponent:0.38].CGColor;
-  UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[
-    TKLabel(@"Restart Tokify to apply?", 14, UIFontWeightBold, TKText()),
-    TKLabel(@"Some of this needs a fresh start.", 12, UIFontWeightRegular, TKMuted()),
-  ]];
-  text.axis = UILayoutConstraintAxisVertical;
-  text.spacing = 2;
-  UIButton *later = [UIButton buttonWithType:UIButtonTypeCustom];
-  [later setTitle:@"Later" forState:UIControlStateNormal];
-  later.titleLabel.font = TKFont(13.5, UIFontWeightBold);
-  [later setTitleColor:TKText() forState:UIControlStateNormal];
-  later.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
-  later.layer.cornerRadius = 999;
-  [later.heightAnchor constraintEqualToConstant:42].active = YES;
-  [later addTarget:self action:@selector(restartLater) forControlEvents:UIControlEventTouchUpInside];
-  UIButton *now = [UIButton buttonWithType:UIButtonTypeCustom];
-  [now setTitle:@"Restart now" forState:UIControlStateNormal];
-  now.titleLabel.font = TKFont(13.5, UIFontWeightBold);
-  TKStylePill(now, TKAccent());
-  [now.heightAnchor constraintEqualToConstant:42].active = YES;
-  [now addTarget:self action:@selector(restartNow) forControlEvents:UIControlEventTouchUpInside];
+  UILabel *text = TKLabel(@"Restart to apply", 13, UIFontWeightBold, TKText());
+  text.numberOfLines = 1;
   [text setContentHuggingPriority:UILayoutPriorityDefaultLow
                           forAxis:UILayoutConstraintAxisHorizontal];
-  UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[
-    [[TKBadgeView alloc] initWithSymbol:@"arrow.clockwise" size:40], text]];
-  top.spacing = 10;
-  top.alignment = UIStackViewAlignmentCenter;
-  UIStackView *actions = [[UIStackView alloc]
-      initWithArrangedSubviews:@[later, now]];
-  actions.spacing = 8;
-  actions.distribution = UIStackViewDistributionFillEqually;
-  UIStackView *inner = [[UIStackView alloc]
-      initWithArrangedSubviews:@[top, actions]];
-  inner.axis = UILayoutConstraintAxisVertical;
-  inner.spacing = 12;
+  UIButton *later = [UIButton buttonWithType:UIButtonTypeCustom];
+  [later setTitle:@"Later" forState:UIControlStateNormal];
+  later.titleLabel.font = TKFont(12.5, UIFontWeightBold);
+  [later setTitleColor:TKMuted() forState:UIControlStateNormal];
+  [later addTarget:self action:@selector(restartLater)
+      forControlEvents:UIControlEventTouchUpInside];
+  UIButton *now = [UIButton buttonWithType:UIButtonTypeCustom];
+  [now setTitle:@"Restart now" forState:UIControlStateNormal];
+  now.titleLabel.font = TKFont(12.5, UIFontWeightBold);
+  TKStylePill(now, TKAccent());
+  [now.heightAnchor constraintEqualToConstant:32].active = YES;
+  [now.widthAnchor constraintGreaterThanOrEqualToConstant:96].active = YES;
+  [now addTarget:self action:@selector(restartNow)
+      forControlEvents:UIControlEventTouchUpInside];
+  UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[
+    [[TKBadgeView alloc] initWithSymbol:@"arrow.clockwise" size:26],
+    text, later, now]];
+  inner.axis = UILayoutConstraintAxisHorizontal;
+  inner.spacing = 8;
+  inner.alignment = UIStackViewAlignmentCenter;
   inner.translatesAutoresizingMaskIntoConstraints = NO;
   [banner addSubview:inner];
   [NSLayoutConstraint activateConstraints:@[
-    [inner.topAnchor constraintEqualToAnchor:banner.topAnchor constant:13],
-    [inner.bottomAnchor constraintEqualToAnchor:banner.bottomAnchor constant:-13],
-    [inner.leadingAnchor constraintEqualToAnchor:banner.leadingAnchor constant:14],
-    [inner.trailingAnchor constraintEqualToAnchor:banner.trailingAnchor constant:-14],
+    [inner.topAnchor constraintEqualToAnchor:banner.topAnchor constant:6],
+    [inner.bottomAnchor constraintEqualToAnchor:banner.bottomAnchor constant:-6],
+    [inner.leadingAnchor constraintEqualToAnchor:banner.leadingAnchor constant:8],
+    [inner.trailingAnchor constraintEqualToAnchor:banner.trailingAnchor constant:-6],
   ]];
   return banner;
 }
@@ -1578,35 +1571,29 @@ static UIView *TKLogoTile(CGFloat size) {
 - (void)restartLater {
   for (UIView *view in self.stack.arrangedSubviews)
     if ([view.accessibilityIdentifier isEqualToString:@"restartBanner"]) view.hidden = YES;
-  [self toast:@"Applies next time Tokify opens"];
+  [self toast:@"Applies next time TikTok opens"];
 }
 - (void)restartNow {
-  UIView *splash = [UIView new];
-  splash.backgroundColor = [TKSettings colorFromHex:@"#070907"];
-  splash.frame = self.view.bounds;
-  splash.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-  UIStackView *inner = [[UIStackView alloc] initWithArrangedSubviews:@[
-    TKLogoTile(84),
-    TKLabel(@"Tokify", 26, UIFontWeightHeavy, TKText()),
-    TKLabel([NSString stringWithFormat:@"version %@", TKSettings.versionLabel],
-            12.5, UIFontWeightRegular, TKFaint()),
-  ]];
-  inner.axis = UILayoutConstraintAxisVertical;
-  inner.alignment = UIStackViewAlignmentCenter;
-  inner.spacing = 10;
-  inner.translatesAutoresizingMaskIntoConstraints = NO;
-  [splash addSubview:inner];
-  [NSLayoutConstraint activateConstraints:@[
-    [inner.centerXAnchor constraintEqualToAnchor:splash.centerXAnchor],
-    [inner.centerYAnchor constraintEqualToAnchor:splash.centerYAnchor],
-  ]];
-  [self.view addSubview:splash];
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.25 * NSEC_PER_SEC)),
-                 dispatch_get_main_queue(), ^{
-    [splash removeFromSuperview];
-    [self restartLater];
-    [self toast:[NSString stringWithFormat:@"%@ applied", TKSettings.shared.accentName]];
-  });
+  // Beta 14: actually restart. iOS has no public self-relaunch, so
+  // this saves settings, clears crash markers (the exit must not be
+  // read as a crash), and closes TikTok. Reopening applies. The old
+  // version only showed a splash and pretended.
+  UIAlertController *confirm = [UIAlertController
+      alertControllerWithTitle:@"Restart TikTok?"
+      message:@"Tokify will close TikTok now. Reopen it and your "
+              @"settings apply. Nothing is lost."
+      preferredStyle:UIAlertControllerStyleAlert];
+  [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel"
+      style:UIAlertActionStyleCancel handler:nil]];
+  [confirm addAction:[UIAlertAction actionWithTitle:@"Restart now"
+      style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    TKFeaturesPrepareRestart();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      exit(0);
+    });
+  }]];
+  [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (UIView *)panelWithTitle:(NSString *)title hint:(NSString *)hint current:(NSString *)current
