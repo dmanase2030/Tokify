@@ -3,7 +3,12 @@
 - **What's New, every release.** Bump `TKVersion`
   (`tweak/Sources/TKSettings.m`), `version.txt`, and `CHANGELOG.md`
   together, and add the new version's entry to `+changelog` in
-  `TKSettings.m`. The sheet then shows itself on first load of that version
+  `TKSettings.m`. All version references — `TKVersion`, `version.txt`,
+  `CHANGELOG.md`, `docs/mockup.html` VERSION, README artifact names —
+  change in ONE commit, never split across push batches: CircleCI checks
+  run on every intermediate commit, and beta 16 shipped a window
+  (`3791ac8`) where TKVersion said beta.16 and version.txt still said
+  beta.15, failing the checks job. The sheet then shows itself on first load of that version
   (dismissal stored under `tokify.whatsNew.seen`), never reshows for the
   same version, and stays replayable from the BETA pill and
   About > What's new / Replay setup. A release without a changelog entry
