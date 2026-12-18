@@ -20,7 +20,7 @@
         @{@"key":@"confirmFollow",@"title":@"Confirm follow",@"desc":@"ask before following someone",@"icon":@"person.badge.plus",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"copyDesc",@"title":@"Copy description",@"desc":@"long-press any caption to copy it",@"icon":@"doc.on.doc",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"safariLinks",@"title":@"Open links in Safari",@"desc":@"links leave the app instead of the in-app browser",@"icon":@"safari",@"type":@"t",@"default":@NO,@"options":@[]},
-        @{@"key":@"defaultTab",@"title":@"Default tab",@"desc":@"where Tokify opens",@"icon":@"house",@"type":@"p",@"default":@"For You",@"options":@[@"Following",@"For You",@"Profile"]},
+        @{@"key":@"defaultTab",@"title":@"Default tab",@"desc":@"where TikTok opens, from next launch",@"icon":@"house",@"type":@"p",@"default":@"For You",@"options":@[@"Following",@"For You",@"Profile"]},
         @{@"key":@"noPullRefresh",@"title":@"Disable pull-to-refresh",@"desc":@"pulling down stops reloading the feed",@"icon":@"arrow.clockwise",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"exactCounts",@"title":@"Exact counts",@"desc":@"12,408 likes instead of 12.4K",@"icon":@"number",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"showDate",@"title":@"Show upload date",@"desc":@"how long ago it was posted, by the username",@"icon":@"doc.text",@"type":@"t",@"default":@NO,@"options":@[]},
@@ -28,7 +28,7 @@
         @{@"key":@"autoHideButton",@"title":@"Auto-hide button",@"desc":@"the floating button fades to the edge",@"icon":@"eye.slash",@"type":@"p",@"default":@"Never",@"options":@[@"Never",@"3 seconds",@"5 seconds",@"10 seconds"]},
         @{@"key":@"bookmarkChip",@"title":@"Bookmark button",@"desc":@"a small save chip on every video",@"icon":@"bookmark",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"bookmarks",@"title":@"Bookmarks",@"desc":@"saved video links, kept in Tokify",@"icon":@"bookmark.fill",@"type":@"a",@"default":@"",@"options":@[]},
-        @{@"key":@"settingsEntry",@"title":@"Tokify in TikTok settings",@"desc":@"a Tokify button inside TikTok's Settings page",@"icon":@"gearshape",@"type":@"t",@"default":@YES,@"options":@[]},
+        @{@"key":@"settingsEntry",@"title":@"Tokify in TikTok menus",@"desc":@"Tokify in TikTok Settings and the side drawer",@"icon":@"gearshape",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"videoInfo",@"title":@"Video info panel",@"desc":@"three-finger tap shows the real numbers",@"icon":@"info.circle",@"type":@"t",@"default":@NO,@"options":@[]},
       ]},
       @{@"id":@"appearance",@"title":@"Appearance",@"desc":@"accent, tab bar, profile",@"icon":@"paintpalette",@"isNew":@YES,@"sub":@"Pick an accent and watch the whole app follow.",@"rows":@[
@@ -147,6 +147,7 @@
         @{@"key":@"version",@"title":@"Version",@"desc":@"the build you are running",@"icon":@"rosette",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"replaySetup",@"title":@"Replay setup",@"desc":@"see the first-load sheet again",@"icon":@"arrow.clockwise",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"watchStats",@"title":@"Watch stats",@"desc":@"your numbers, on this phone only — nothing leaves it",@"icon":@"chart.bar",@"type":@"a",@"default":@"",@"options":@[]},
+        @{@"key":@"diagnostics",@"title":@"Diagnostics",@"desc":@"what is actually firing right now",@"icon":@"stethoscope",@"type":@"a",@"default":@"",@"options":@[]},
         @{@"key":@"resetStats",@"title":@"Reset watch stats",@"desc":@"every counter back to zero",@"icon":@"trash",@"type":@"a",@"default":@"",@"options":@[]},
       ]},
     ];

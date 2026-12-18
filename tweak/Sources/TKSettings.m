@@ -1,7 +1,7 @@
 #import "TKSettings.h"
 #import "TKData.h"
 
-NSString *const TKVersion = @"1.0.0-beta.7";
+NSString *const TKVersion = @"1.0.0-beta.8";
 
 @implementation TKSettings
 
@@ -16,6 +16,14 @@ NSString *const TKVersion = @"1.0.0-beta.7";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.8": @[
+      @{@"icon": @"sidebar.left", @"title": @"Tokify in the side drawer",
+        @"description": @"The profile side menu gets a Tokify row under Settings and privacy. The Settings card and floating button still work too."},
+      @{@"icon": @"stethoscope", @"title": @"Diagnostics in About",
+        @"description": @"See stages, hooks and safe mode at a glance, and copy it in one tap."},
+      @{@"icon": @"chevron.right", @"title": @"Menu layout fixed",
+        @"description": @"Row chevrons no longer stretch, the Done pill is readable in every theme, and values stop crowding descriptions."},
+    ],
     @"1.0.0-beta.7": @[
       @{@"icon": @"gearshape", @"title": @"Tokify card in Settings",
         @"description": @"A proper Tokify card at the top of TikTok Settings opens the mod menu. The floating button still works too."},

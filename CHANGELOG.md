@@ -4,6 +4,27 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.8
+
+- **Tokify in the side drawer** — the profile hamburger menu (Balance,
+  Activity center, Settings and privacy) gets a Tokify row under
+  "Settings and privacy" that opens the mod menu, detected by its row
+  labels and injected into the drawer scroll content. The Settings
+  header card and floating button stay. One toggle controls both:
+  Features > Tokify in TikTok menus (default on).
+- **Diagnostics in About** — stage reached, safe mode, update pause,
+  hooks installed/skipped, feed/player seen, tab bar and Shop tab
+  state, with a copy button, so firing state is screenshot-able
+  without console access.
+- **Menu layout fixes** (from Dieu's beta 7 screenshots) — row
+  chevrons/accessories are fixed-size with required hugging so stack
+  views can never stretch them; Done and other accent pills use
+  configuration-based fills with contrast-computed text in every theme
+  pack and for custom accents; row values are right-aligned single
+  line and descriptions truncate instead of crowding.
+
+Static-checked only until Dieu's device test.
+
 ## 1.0.0-beta.7
 
 - **Tokify card in TikTok Settings (redone)** — a proper card at the top

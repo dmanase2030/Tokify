@@ -2,7 +2,7 @@
 
 Make TikTok yours. Tokify is a clean-built iOS tweak for TikTok: accent
 colours, a cleaner feed, creator tools, and a mod menu that falls apart on
-request. Version **1.0.0 beta 7**, built by Dieu.
+request. Version **1.0.0 beta 8**, built by Dieu.
 
 The menu matches the approved mockup in `docs/mockup.html` — dark green-black,
 mint accent, scalloped icon badges, 2-column section cards, seal toggles,
@@ -12,9 +12,10 @@ Appearance preview, and zero gravity in Fun. Icons only, no emoji in the UI.
 Tap the floating Tokify button in TikTok to open the menu. Drag it anywhere;
 long-press hides it until the next launch.
 
-Tokify also lives inside TikTok's own Settings page: a Tokify card at
-the top opens the same menu (toggle: Features > Tokify in TikTok
-settings). Launch is staged for safety (beta 7): button first, then tab
+Tokify also lives inside TikTok's own menus: a Tokify card at the top
+of the Settings page and a Tokify row in the profile side drawer
+(under "Settings and privacy") open the same menu (toggle: Features >
+Tokify in TikTok menus). Launch is staged for safety (beta 7): button first, then tab
 bar, hierarchy features, then gestures/overlay. On the first launch
 after an update, features wait until you open the menu once (or 30
 seconds of stable runtime), so the app always opens; a toast says so.
@@ -44,7 +45,7 @@ pipeline with your decrypted TikTok IPA link, the same way Flytify does:
 3. The `ipa` workflow runs checks, then `build-ipa` on a Mac
    (`m4pro.medium`, Xcode 27.3 — Mac jobs use CircleCI credits): Theos,
    tools, fetch + validate the IPA, `gmake release`, inject.
-4. Download **`tokify-1.0.0-beta.7.ipa`** from the `build-ipa` job's
+4. Download **`tokify-1.0.0-beta.8.ipa`** from the `build-ipa` job's
    **Artifacts** tab (under `tokify-ipa/`). Rename `.zip` to `.ipa` if
    your browser did that.
 
@@ -60,7 +61,7 @@ no `GITHUB_TOKEN` is needed for this build.
    TikTok's.)
 3. Run the **Tokify IPA** workflow. It installs Theos and pyzule-rw, fetches
    and validates the IPA, builds the tweak, injects it, and produces
-   `out/tokify-1.0.0-beta.7.ipa` as the build artifact.
+   `out/tokify-1.0.0-beta.8.ipa` as the build artifact.
 
 ### Locally
 
@@ -68,7 +69,7 @@ Needs Theos in `$THEOS`, an iPhoneOS SDK, `gmake`, `ldid`, `dpkg-deb`, and
 `cyan` (pyzule-rw). Put a decrypted TikTok IPA in `ipa/`, then:
 
 ```sh
-make build     # inject into the IPA -> out/tokify-1.0.0-beta.7.ipa
+make build     # inject into the IPA -> out/tokify-1.0.0-beta.8.ipa
 make package   # plain .deb only, no IPA needed (jailbreak install)
 ```
 
