@@ -3,7 +3,7 @@
 #import <math.h>
 #import <CoreText/CoreText.h>
 
-NSString *const TKVersion = @"1.0.0-beta.23";
+NSString *const TKVersion = @"1.0.0-beta.24";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -57,6 +57,14 @@ NSString *const TKVersion = @"1.0.0-beta.23";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.24": @[
+      @{@"icon": @"shield", @"title": @"Feed-scroll crash fixed",
+        @"description": @"Your Diagnostics named it: launch died inside the feed-scroll apply. That group only watches scrolling for motion blur, so it no longer walks TikTok's view tree when motion blur is off, and the walk itself is capped and cached. Auto-scroll is untouched."},
+      @{@"icon": @"bolt", @"title": @"Faster launch",
+        @"description": @"Feed hooks installed in about two seconds on the main thread. Priority classes hook first, the rest wait until after launch, and Diagnostics shows the timing."},
+      @{@"icon": @"stethoscope", @"title": @"Finer breadcrumbs",
+        @"description": @"Diagnostics now records each feed-scroll sub-step during launch, so one screenshot names exactly where a launch died."},
+    ],
     @"1.0.0-beta.23": @[
       @{@"icon": @"paintpalette", @"title": @"Colour applies instantly",
         @"description": @"Accent, theme pack and saturation recolour TikTok the moment you pick them, like the font does. No more waiting for the menu to close."},

@@ -4,6 +4,31 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.24
+
+- **Feed-scroll apply crash (Dieu's beta 22 Diagnostics breadcrumbs:
+  launch died at "group feedScroll start" 20:10:23, never done;
+  relaunch safe mode worked)** — the feedScroll apply was
+  `TKWatchFeedScroll` -> `TKFeedScrollView`: an unbounded recursive
+  walk (depth 14, no node budget, descending into every feed cell,
+  reading contentSize on every scroll view) running on every apply
+  even though the watcher only serves motion blur (default off) and
+  auto-scroll finds the feed at advance time. Now: group skips
+  entirely when motion blur is off/reduce-motion on, defers until a
+  player has been seen, sub-step breadcrumbs during launch
+  sequencing, each sub-step guarded; the walk is iterative with a
+  2000-node budget, never descends into a scroll view's cells,
+  skips hidden/Tokify subtrees, finite-geometry checks, weak cache
+  revalidated cheaply. Player audit: periodic time observer
+  balanced (removed from its own player, token nilled, add
+  guarded, block checks observed == current), video-ended
+  notification object type-checked and main-thread, advance
+  fallback finite-offset checks. No KVC added on unknown objects.
+- **Feed-hook install leaner** — took ~2s main-thread (20:10:20 to
+  20:10:22). Own-method check via class_copyMethodList, priority
+  bucket (AwemeList/FeedData/FeedList) hooked immediately, long
+  tail deferred 3s, cap 16 to 12, timing breadcrumb.
+
 ## 1.0.0-beta.23
 
 - **Instant colour (Dieu: "make the color apply faster like the font
