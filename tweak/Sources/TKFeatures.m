@@ -1371,30 +1371,78 @@ static void TKUpdateProgress(void) {
 
 // Advance the feed by one page: the largest vertical paging scroll view
 // in the app window (AWENewFeedTableView and friends are all UIScrollView).
+// Beta 24 (Dieu's beta 22 breadcrumbs: launch died inside
+// "group feedScroll start", never done): this walk was the whole
+// feedScroll apply, and it was unbounded — depth 14, no node budget,
+// descending into every feed cell's subtree while TikTok was still
+// building the feed, reading contentSize on every scroll view it met.
+// An EXC_BAD_ACCESS / stack blow there is not catchable by @try.
+// Now: cached weak result revalidated cheaply, iterative walk with a
+// hard node budget, never descend into a scroll view's own subviews
+// (cells), skip hidden/Tokify subtrees, finite-geometry checks, and
+// pagingEnabled preferred so contentSize is only read on large
+// candidates. Main thread only.
+static __weak UIScrollView *TKCachedFeedScroll;
+static NSInteger TKFeedWalkNodes;
 static UIScrollView *TKFeedScrollView(void) {
+  if (!NSThread.isMainThread) return nil;
   UIWindow *window = TKAppWindow();
   if (!window) return nil;
-  __block UIScrollView *best = nil;
-  __block CGFloat bestArea = 0;
-  // Weak self-reference breaks the block's retain cycle; the strong local
-  // `walk` keeps it alive for the whole synchronous traversal.
-  __block void (^walk)(UIView *, int);
-  __weak void (^weakWalk)(UIView *, int);
-  walk = ^(UIView *view, int depth) {
-    if (depth > 14) return;
-    if ([view isKindOfClass:UIScrollView.class] && !TKIsTokifyView(view)) {
+  UIScrollView *cached = TKCachedFeedScroll;
+  if (cached && cached.window == window && !cached.hidden &&
+      cached.bounds.size.height > 300 &&
+      isfinite(cached.bounds.size.width) &&
+      isfinite(cached.bounds.size.height)) {
+    TKFeedWalkNodes = 0;
+    return cached;
+  }
+  TKCachedFeedScroll = nil;
+  UIScrollView *best = nil;
+  CGFloat bestArea = 0;
+  NSInteger budget = 2000;
+  TKFeedWalkNodes = 0;
+  // Iterative stack of (view, depth); subviews snapshotted so a
+  // hierarchy mutation mid-walk cannot corrupt enumeration.
+  NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:window];
+  NSMutableArray<NSNumber *> *depths = [NSMutableArray arrayWithObject:@0];
+  while (stack.count && budget-- > 0) {
+    UIView *view = stack.lastObject;
+    NSInteger depth = depths.lastObject.integerValue;
+    [stack removeLastObject];
+    [depths removeLastObject];
+    TKFeedWalkNodes++;
+    if (!view || view.hidden || view.alpha < 0.05) continue;
+    if (view != window && TKIsTokifyView(view)) continue;
+    BOOL isScroll = [view isKindOfClass:UIScrollView.class];
+    if (isScroll && view != window) {
       UIScrollView *scroll = (UIScrollView *)view;
-      CGFloat area = scroll.bounds.size.width * scroll.bounds.size.height;
-      BOOL vertical = scroll.contentSize.height > scroll.bounds.size.height + 50;
-      if (vertical && area > bestArea && scroll.bounds.size.height > 300) {
-        best = scroll;
-        bestArea = area;
+      CGFloat w = scroll.bounds.size.width;
+      CGFloat h = scroll.bounds.size.height;
+      if (isfinite(w) && isfinite(h) && h > 300 && w > 200) {
+        BOOL vertical = scroll.isPagingEnabled;
+        if (!vertical) {
+          CGSize content = scroll.contentSize;
+          vertical = isfinite(content.height) &&
+                     content.height > h + 50;
+        }
+        CGFloat area = w * h;
+        if (vertical && area > bestArea) {
+          best = scroll;
+          bestArea = area;
+        }
       }
+      // Never descend into a scroll view: its subtree is cells,
+      // the huge part of the feed hierarchy, and the feed scroll
+      // view itself is never nested inside another scroll view.
+      continue;
     }
-    for (UIView *sub in view.subviews) weakWalk(sub, depth + 1);
-  };
-  weakWalk = walk;
-  walk(window, 0);
+    if (depth >= 10) continue;
+    for (UIView *sub in [view.subviews copy]) {
+      [stack addObject:sub];
+      [depths addObject:@(depth + 1)];
+    }
+  }
+  if (best) TKCachedFeedScroll = best;
   return best;
 }
 
@@ -1470,9 +1518,10 @@ static void TKAdvanceFeed(void) {
       return;
     }
     CGFloat page = feed.bounds.size.height;
-    if (page < 300) return;
+    if (!isfinite(page) || page < 300) return;
     CGFloat target = feed.contentOffset.y + page;
     CGFloat maxOffset = feed.contentSize.height - page;
+    if (!isfinite(target) || !isfinite(maxOffset)) return;
     if (target > maxOffset + 1) {
       TKAutoAdvanceMethod = @"skipped (already at last video)";
       return;
@@ -1492,6 +1541,13 @@ static void TKAdvanceFeed(void) {
 }
 
 static void TKVideoEnded(AVPlayerItem *item) {
+  // Notification object is untyped; never message an unknown object
+  // as an AVPlayerItem.
+  if (![item isKindOfClass:AVPlayerItem.class]) return;
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ TKVideoEnded(item); });
+    return;
+  }
   AVPlayer *player = TKCurrentPlayer;
   if (!player || player.currentItem != item) return;
   if (TKOn(@"playback.loop")) {
@@ -1503,29 +1559,43 @@ static void TKVideoEnded(AVPlayerItem *item) {
 }
 
 static void TKWatchPlayer(AVPlayer *player) {
-  if (TKObservedPlayer == player) return;
+  // Beta 24 observer balance: exactly one periodic observer, always
+  // removed from the player it was added to before a new one is
+  // added, token nilled even if the old player already deallocated
+  // (weak ref nil — its observer died with it), add guarded so a
+  // tearing-down player cannot throw into tk_play.
+  if (player && TKObservedPlayer == player && TKTimeObserver) return;
   if (TKObservedPlayer && TKTimeObserver)
     @try { [TKObservedPlayer removeTimeObserver:TKTimeObserver]; }
     @catch (NSException *e) { /* player already tearing down */ }
   TKTimeObserver = nil;
   TKObservedPlayer = player;
   if (!player) return;
-  TKTimeObserver = [player addPeriodicTimeObserverForInterval:
-                        CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC)
-      queue:dispatch_get_main_queue()
-      usingBlock:^(CMTime time) {
-        TKUpdateProgress();
-        // TikTok loops internally, so the end notification may never
-        // fire; near-end + auto-scroll (and loop off) advances instead.
-        AVPlayerItem *item = TKCurrentPlayer.currentItem;
-        if (!item || TKOn(@"playback.loop") || !TKOn(@"features.autoScroll"))
-          return;
-        double duration = CMTimeGetSeconds(item.duration);
-        double now = CMTimeGetSeconds(item.currentTime);
-        if (isfinite(duration) && duration > 3 && now > duration - 0.35 &&
-            TKCurrentPlayer.rate > 0)
-          TKAdvanceFeed();
-      }];
+  __weak AVPlayer *weakPlayer = player;
+  @try {
+    TKTimeObserver = [player addPeriodicTimeObserverForInterval:
+                          CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC)
+        queue:dispatch_get_main_queue()
+        usingBlock:^(CMTime time) {
+          AVPlayer *observed = weakPlayer;
+          if (!observed || observed != TKCurrentPlayer) return;
+          TKUpdateProgress();
+          // TikTok loops internally, so the end notification may never
+          // fire; near-end + auto-scroll (and loop off) advances instead.
+          AVPlayerItem *item = observed.currentItem;
+          if (!item || TKOn(@"playback.loop") || !TKOn(@"features.autoScroll"))
+            return;
+          double duration = CMTimeGetSeconds(item.duration);
+          double now = CMTimeGetSeconds(item.currentTime);
+          if (isfinite(duration) && isfinite(now) && duration > 3 &&
+              now > duration - 0.35 && observed.rate > 0)
+            TKAdvanceFeed();
+        }];
+  } @catch (NSException *e) {
+    TKTimeObserver = nil;
+    TKCrumb([NSString stringWithFormat:
+        @"watchPlayer addObserver failed: %@", e.name]);
+  }
 }
 
 @interface AVPlayer (TKPlayback)
@@ -2444,12 +2514,41 @@ static TKScrollWatcher *TKWatcher(void) {
 }
 
 static void TKWatchFeedScroll(void) {
-  UIScrollView *feed = TKFeedScrollView();
-  TKScrollWatcher *watcher = TKWatcher();
-  if (!feed || watcher.scrollView == feed) return;
-  watcher.scrollView = feed;
-  watcher.lastOffset = feed.contentOffset.y;
-  watcher.lastTime = NSDate.date.timeIntervalSince1970;
+  // Beta 24: the watcher exists only for motion blur. Auto-scroll
+  // finds the feed scroll view at advance time (TKAdvanceFeed), so
+  // when motion blur is off this group must not walk the hierarchy
+  // at all — Dieu's beta 22 launch died in exactly that walk during
+  // apply #1, with motion blur at its default off. Player-dependent
+  // work also waits until a player has been seen (feed proven
+  // settled); tk_play's first-seen re-apply runs this again then.
+  if (!TKOn(@"fun.motionBlur") || TKOn(@"animations.reduceMotion")) {
+    TKWatcher().scrollView = nil;
+    if (TKLaunchSequencing)
+      TKCrumb(@"feedScroll: skipped (motion blur off)");
+    return;
+  }
+  if (!TKPlayerSeen) {
+    if (TKLaunchSequencing)
+      TKCrumb(@"feedScroll: deferred (no player yet)");
+    return;
+  }
+  if (TKLaunchSequencing) TKCrumb(@"feedScroll: find feed scroll view");
+  __block UIScrollView *feed = nil;
+  TKGuarded(@"feedScrollFind", ^{ feed = TKFeedScrollView(); });
+  if (TKLaunchSequencing)
+    TKCrumb([NSString stringWithFormat:
+        @"feedScroll: walk done (%ld nodes, %@)",
+        (long)TKFeedWalkNodes, feed ? @"found" : @"none"]);
+  if (!feed) return;
+  TKGuarded(@"feedScrollWatch", ^{
+    TKScrollWatcher *watcher = TKWatcher();
+    if (watcher.scrollView == feed) return;
+    watcher.scrollView = feed;
+    CGPoint offset = feed.contentOffset;
+    watcher.lastOffset = isfinite(offset.y) ? offset.y : 0;
+    watcher.lastTime = NSDate.date.timeIntervalSince1970;
+  });
+  if (TKLaunchSequencing) TKCrumb(@"feedScroll: watcher set");
 }
 
 @interface UIScrollView (TKMotionBlur)
@@ -5674,16 +5773,62 @@ static void TKInstallCoreHooks(void) {
   TKCrumb(@"install core hooks done");
 }
 
+// Beta 24: feed-hook install took ~2s on Dieu's phone (breadcrumbs
+// 20:10:20 -> 20:10:22) on the main thread during launch. Leaner:
+// own-method check via class_copyMethodList (no superclass method
+// resolution per candidate), priority bucket hooked immediately,
+// the long tail deferred 3s and only if priority hooked few, cap
+// 12, timing breadcrumb so Diagnostics proves the cost.
+static NSMutableArray *TKFeedHookedClasses;
+static NSInteger TKFeedHookedCount;
+static BOOL TKFeedHooksStarted;
+static void TKHookFeedBucket(NSArray *bucket, NSInteger cap) {
+  for (id clsObj in bucket) {
+    if (TKFeedHookedCount >= cap) break;
+    Class cls = (Class)clsObj;
+    if ([TKFeedHookedClasses containsObject:(id)cls]) continue;
+    // Only where the class itself defines setAwemeList: (inherited
+    // would double-filter / recurse through a hooked superclass).
+    unsigned int methodCount = 0;
+    Method *methods = class_copyMethodList(cls, &methodCount);
+    Method m = NULL;
+    for (unsigned int i = 0; i < methodCount; i++) {
+      if (method_getName(methods[i]) == @selector(setAwemeList:)) {
+        m = methods[i];
+        break;
+      }
+    }
+    if (!m) { free(methods); continue; }
+    char argType[16] = {0};
+    if (method_getNumberOfArguments(m) == 3)
+      method_getArgumentType(m, 2, argType, sizeof(argType));
+    free(methods);
+    const char *t = argType;
+    while (*t && strchr("ronNRV", *t)) t++;
+    if (*t != '@') continue;
+    BOOL subclassOfHooked = NO;
+    for (Class c = class_getSuperclass(cls); c;
+         c = class_getSuperclass(c))
+      if ([TKFeedHookedClasses containsObject:(id)c]) {
+        subclassOfHooked = YES; break;
+      }
+    if (!subclassOfHooked &&
+        TKSwizzle(cls, @selector(setAwemeList:),
+                  @selector(tk_setAwemeList:), NO)) {
+      TKFeedHookedCount++;
+      [TKFeedHookedClasses addObject:(id)cls];
+    }
+  }
+}
 static void TKInstallFeedHooks(void) {
+  if (TKFeedHooksStarted) return;
+  TKFeedHooksStarted = YES;
   TKCrumb(@"install feed hooks start");
+  NSTimeInterval started = NSDate.date.timeIntervalSince1970;
   TKGuarded(@"feedHooks", ^{
     // Feed response models. Facts (selector name) only; the
-    // implementation is Tokify's own. Beta 22 lean scan: C-string
-    // name matching, no per-class NSString allocation, only
-    // candidate classes are collected (beta 21 retained every
-    // runtime class in an array inside the ctor), priority names
-    // first, cap 16, generic DataController names no longer count
-    // as priority on their own.
+    // implementation is Tokify's own. C-string name matching, only
+    // candidate classes collected, priority names first.
     unsigned int classCount = 0;
     Class *classes = objc_copyClassList(&classCount);
     if (!classes) {
@@ -5695,58 +5840,44 @@ static void TKInstallFeedHooks(void) {
     for (unsigned int i = 0; i < classCount; i++) {
       const char *name = class_getName(classes[i]);
       if (!name || strncmp(name, "TK", 2) == 0) continue;
-      BOOL feedish = strstr(name, "Feed") || strstr(name, "Aweme");
-      if (!feedish && !strstr(name, "Response")) continue;
       BOOL prio = strstr(name, "AwemeList") ||
                   strstr(name, "FeedData") ||
                   strstr(name, "FeedList");
-      [(prio ? priority : rest) addObject:(id)classes[i]];
+      if (prio) { [priority addObject:(id)classes[i]]; continue; }
+      if (strstr(name, "Feed") || strstr(name, "Aweme") ||
+          strstr(name, "Response"))
+        [rest addObject:(id)classes[i]];
     }
     free(classes);
-    NSInteger hooked = 0;
-    NSMutableArray *hookedClasses = [NSMutableArray array];
-    for (NSArray *bucket in @[priority, rest]) {
-      for (id clsObj in bucket) {
-        if (hooked >= 16) break;
-        Class cls = (Class)clsObj;
-        Method m = class_getInstanceMethod(cls, @selector(setAwemeList:));
-        if (!m) continue;
-        // Only where the class itself defines it (not inherited
-        // from a hooked superclass, which would double-filter).
-        Class superCls = class_getSuperclass(cls);
-        if (superCls &&
-            class_getInstanceMethod(superCls, @selector(setAwemeList:)) &&
-            method_getImplementation(class_getInstanceMethod(
-                superCls, @selector(setAwemeList:))) ==
-                method_getImplementation(m))
-          continue;
-        char argType[16] = {0};
-        if (method_getNumberOfArguments(m) == 3)
-          method_getArgumentType(m, 2, argType, sizeof(argType));
-        const char *t = argType;
-        while (*t && strchr("ronNRV", *t)) t++;
-        // Never hook a subclass of a hooked class: super calls
-        // would recurse through the tk_ selector (beta 15 audit).
-        BOOL subclassOfHooked = NO;
-        for (Class c = class_getSuperclass(cls); c;
-             c = class_getSuperclass(c))
-          if ([hookedClasses containsObject:(id)c]) {
-            subclassOfHooked = YES; break;
-          }
-        if (!subclassOfHooked && *t == '@' &&
-            TKSwizzle(cls, @selector(setAwemeList:),
-                      @selector(tk_setAwemeList:), NO)) {
-          hooked++;
-          [hookedClasses addObject:(id)cls];
-        }
-      }
-      if (hooked >= 16) break;
-    }
-    NSLog(@"[Tokify] feed hooks installed on %ld classes", (long)hooked);
-    TKLogHook([NSString stringWithFormat:@"feed classes hooked: %ld",
-               (long)hooked]);
+    if (!TKFeedHookedClasses) TKFeedHookedClasses = [NSMutableArray array];
+    TKHookFeedBucket(priority, 12);
+    NSInteger ms = (NSInteger)((NSDate.date.timeIntervalSince1970 - started) * 1000);
     TKCrumb([NSString stringWithFormat:
-        @"install feed hooks done (%ld hooked)", (long)hooked]);
+        @"install feed hooks priority done (%ld hooked, %ldms)",
+        (long)TKFeedHookedCount, (long)ms]);
+    if (TKFeedHookedCount < 12 && rest.count) {
+      // Long tail off the launch path; safe mode / menu state do
+      // not matter for a hook install, but never stack it on a
+      // backgrounding app.
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (TKSafeMode) return;
+        TKGuarded(@"feedHooksRest", ^{
+          TKHookFeedBucket(rest, 12);
+          TKLogHook([NSString stringWithFormat:
+              @"feed classes hooked: %ld", (long)TKFeedHookedCount]);
+          TKCrumb([NSString stringWithFormat:
+              @"install feed hooks done (%ld hooked)",
+              (long)TKFeedHookedCount]);
+        });
+      });
+    } else {
+      TKLogHook([NSString stringWithFormat:
+          @"feed classes hooked: %ld", (long)TKFeedHookedCount]);
+      TKCrumb([NSString stringWithFormat:
+          @"install feed hooks done (%ld hooked)",
+          (long)TKFeedHookedCount]);
+    }
   });
   // Beta 15: AVPlayer-subclass scan REMOVED. Hooking a subclass
   // override whose super is also hooked recurses forever when the
