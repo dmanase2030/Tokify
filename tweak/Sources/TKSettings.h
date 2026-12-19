@@ -44,6 +44,11 @@ extern NSString *const TKVersion;
 // files rejected. Delete removes the files (selected family resets).
 + (NSArray<NSString *> *)customFontFamilies;
 + (nullable NSString *)installCustomFontAtURL:(NSURL *)url;
+// Beta 25: same install, but failure carries a human reason for the
+// toast + Diagnostics instead of a silent nil.
++ (nullable NSString *)installCustomFontAtURL:(NSURL *)url
+                                errorMessage:(NSString *_Nullable *_Nullable)errorMessage;
++ (nullable NSString *)lastCustomFontError;
 + (BOOL)deleteCustomFontFamily:(NSString *)family;
 
 // Theme packs (beta 5): a pack sets menu colours + accent + saturation
