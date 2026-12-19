@@ -3,7 +3,7 @@
 #import <math.h>
 #import <CoreText/CoreText.h>
 
-NSString *const TKVersion = @"1.0.0-beta.19";
+NSString *const TKVersion = @"1.0.0-beta.20";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -57,6 +57,14 @@ NSString *const TKVersion = @"1.0.0-beta.19";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.20": @[
+      @{@"icon": @"bubble.left.and.bubble.right", @"title": @"Comments readable again",
+        @"description": @"The comment sheet stays light and slightly see-through, with TikTok's own text colours and full-opacity avatars and images. Tokify never darkens comments again."},
+      @{@"icon": @"capsule", @"title": @"Subtle top capsule",
+        @"description": @"Following / For You sit on a translucent dark pill with an accent border and white labels, instead of a big accent slab with black text."},
+      @{@"icon": @"person.crop.circle", @"title": @"Ring stays on avatars",
+        @"description": @"The avatar outline no longer rings the Profile tab icon, and the tab bar is translucent dark instead of solid black."},
+    ],
     @"1.0.0-beta.19": @[
       @{@"icon": @"textformat", @"title": @"Real fonts, everywhere",
         @"description": @"Inter, Poppins, Work Sans, Condensed, JetBrains Mono, Playfair and Caveat ship with Tokify, plus system rounded/mono/serif. The font now applies across TikTok — feed, comments, inbox, profile, settings — and text colour is never touched, so nothing goes ghost. Preview each family in the picker."},

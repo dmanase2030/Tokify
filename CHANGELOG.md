@@ -4,6 +4,28 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.20
+
+- **Comments readable again** — beta 18 darkened any sheet-sized
+  Comment* view to near-black and whitened labels found in the same
+  walk; on device the matched view could be a foreground dim/overlay
+  sibling (dark background drawn over cells: text, avatars and images
+  all dimmed) or cells arrived after the walk, leaving black text on
+  a black sheet (Dieu's beta 19 screenshot). Comments are never
+  darkened now: light translucent sheet (pale accent wash with
+  Backgrounds in accent), only a view provably containing the comment
+  list is styled, sibling overlays restore, content alpha repairs to
+  1 and original text colours restore.
+- **Subtle top capsule** — accent-fill pill (0.24-0.38 alpha) over a
+  light video was a huge pale-green slab with black labels. Now
+  translucent dark pill, accent border only, white labels (selected
+  full white, rest softened), both geometry and class paths.
+- **Avatar ring scope** — geometry avatar detection matched the
+  Profile tab icon (bottom-right, near-square) and ringed it in
+  accent. Tab-zone images are never avatars, geometry-only matches
+  need rail-avatar size (>=36), previously ringed tab icons restore.
+- **Tab bar** — translucent dark over blur instead of solid black.
+
 ## 1.0.0-beta.19
 
 - **Font remake** — family + text size now apply across TikTok
