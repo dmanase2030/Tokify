@@ -545,7 +545,8 @@ NSString *const TKVersion = @"1.0.0-beta.24";
   for (NSString *file in [fm contentsOfDirectoryAtPath:
            TKSettings.customFontDirectory error:nil]) {
     NSString *ext = file.pathExtension.lowercaseString;
-    if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"])
+    if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"] &&
+        ![ext isEqualToString:@"ttc"])
       continue;
     NSURL *url = [NSURL fileURLWithPath:
         [TKSettings.customFontDirectory stringByAppendingPathComponent:file]];
@@ -599,38 +600,120 @@ NSString *const TKVersion = @"1.0.0-beta.24";
     NSLog(@"[Tokify] registerCustomFonts: %@", e.reason);
   }
 }
++ (NSString *)lastCustomFontError {
+  return [NSUserDefaults.standardUserDefaults
+      stringForKey:@"tokify.font.lastError"];
+}
 + (NSString *)installCustomFontAtURL:(NSURL *)url {
+  return [TKSettings installCustomFontAtURL:url errorMessage:nil];
+}
++ (NSString *)installCustomFontAtURL:(NSURL *)url
+                        errorMessage:(NSString **)errorMessage {
+  // Beta 25: Dieu could not add a custom font and got no reason.
+  // Root candidates: UTTypeFont greying .ttf/.otf out in Files,
+  // descriptor validation on a security-scoped URL, copyItem
+  // failing on provider URLs, family name missing on some fonts.
+  // Every failure now names itself (toast + Diagnostics).
+  NSString *fail = nil;
   @try {
-    NSNumber *size = nil;
-    [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-    if (size && size.longLongValue > 10 * 1024 * 1024) return nil;
     NSString *ext = url.pathExtension.lowercaseString;
-    if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"])
-      return nil;
-    // Validate before keeping: must parse as a real font.
-    CFArrayRef descriptors =
-        CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
-    if (!descriptors || CFArrayGetCount(descriptors) == 0) {
+    if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"] &&
+        ![ext isEqualToString:@"ttc"])
+      fail = [NSString stringWithFormat:
+          @"%@ is not a .ttf, .otf or .ttc font file",
+          url.lastPathComponent ?: @"That file"];
+    NSData *data = nil;
+    if (!fail) {
+      NSError *readError = nil;
+      data = [NSData dataWithContentsOfURL:url options:0 error:&readError];
+      if (!data.length)
+        fail = [NSString stringWithFormat:
+            @"Could not read %@ (%@). If it is in iCloud, download "
+            @"it in Files first, then try again",
+            url.lastPathComponent ?: @"that file",
+            readError.localizedDescription ?: @"no data"];
+      else if (data.length > 10 * 1024 * 1024)
+        fail = @"That font is over 10MB";
+    }
+    NSString *family = nil;
+    NSString *postScript = nil;
+    if (!fail) {
+      // Validate from the copied bytes, not the provider URL:
+      // descriptors from a security-scoped Files URL can come back
+      // empty for perfectly valid fonts.
+      NSString *tmp = [NSTemporaryDirectory()
+          stringByAppendingPathComponent:
+              [NSString stringWithFormat:@"tokify-font-check.%@", ext]];
+      [data writeToFile:tmp atomically:YES];
+      CFArrayRef descriptors = CTFontManagerCreateFontDescriptorsFromURL(
+          (__bridge CFURLRef)[NSURL fileURLWithPath:tmp]);
+      if (!descriptors || CFArrayGetCount(descriptors) == 0) {
+        fail = [NSString stringWithFormat:
+            @"%@ does not parse as a font. Try a plain .ttf or .otf",
+            url.lastPathComponent ?: @"That file"];
+      } else {
+        CTFontDescriptorRef first =
+            (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors, 0);
+        family = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+            first, kCTFontFamilyNameAttribute));
+        postScript = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+            first, kCTFontNameAttribute));
+        if (!family.length) family = postScript;
+        if (!family.length)
+          family = url.lastPathComponent.stringByDeletingPathExtension;
+      }
       if (descriptors) CFRelease(descriptors);
+      [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
+    }
+    if (!fail) {
+      NSString *safeName = url.lastPathComponent.length
+          ? url.lastPathComponent
+          : [family stringByAppendingPathExtension:ext];
+      NSString *dest = [TKSettings.customFontDirectory
+          stringByAppendingPathComponent:safeName];
+      NSError *writeError = nil;
+      if (![data writeToFile:dest options:NSDataWritingAtomic
+                        error:&writeError])
+        fail = [NSString stringWithFormat:@"Could not save the font (%@)",
+            writeError.localizedDescription ?: @"write failed"];
+      else {
+        [TKSettings registerCustomFonts];
+        // Verify it really resolves; if the map names the family
+        // differently, select the map's name.
+        NSDictionary *map = TKSettings.customFontMap;
+        if (!map[family] && postScript) {
+          for (NSString *key in map)
+            if ([map[key] containsObject:postScript]) family = key;
+        }
+        UIFont *check = [TKSettings bundledFontForFamily:family
+                                                    size:16 bold:NO];
+        if (!check && postScript)
+          check = [UIFont fontWithName:postScript size:16];
+        if (!check)
+          fail = [NSString stringWithFormat:
+              @"%@ saved but iOS would not load it. It stays in My "
+              @"uploaded fonts; try another file", family];
+      }
+    }
+    if (fail) {
+      [NSUserDefaults.standardUserDefaults setObject:fail
+          forKey:@"tokify.font.lastError"];
+      [NSUserDefaults.standardUserDefaults synchronize];
+      if (errorMessage) *errorMessage = fail;
+      NSLog(@"[Tokify] custom font failed: %@", fail);
       return nil;
     }
-    CTFontDescriptorRef first =
-        (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors, 0);
-    NSString *family = CFBridgingRelease(CTFontDescriptorCopyAttribute(
-        first, kCTFontFamilyNameAttribute));
-    CFRelease(descriptors);
-    if (!family.length) return nil;
-    NSString *dest = [TKSettings.customFontDirectory
-        stringByAppendingPathComponent:url.lastPathComponent];
-    NSFileManager *fm = NSFileManager.defaultManager;
-    if ([fm fileExistsAtPath:dest]) [fm removeItemAtPath:dest error:nil];
-    if (![fm copyItemAtURL:url
-                     toURL:[NSURL fileURLWithPath:dest] error:nil])
-      return nil;
-    [TKSettings registerCustomFonts];
+    [NSUserDefaults.standardUserDefaults
+        removeObjectForKey:@"tokify.font.lastError"];
+    [NSUserDefaults.standardUserDefaults synchronize];
     NSLog(@"[Tokify] custom font installed: %@", family);
     return family;
   } @catch (NSException *e) {
+    NSString *reason = [NSString stringWithFormat:
+        @"Font upload failed: %@", e.reason ?: e.name];
+    [NSUserDefaults.standardUserDefaults setObject:reason
+        forKey:@"tokify.font.lastError"];
+    if (errorMessage) *errorMessage = reason;
     NSLog(@"[Tokify] installCustomFont: %@", e.reason);
     return nil;
   }

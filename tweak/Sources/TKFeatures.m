@@ -5566,6 +5566,13 @@ NSString *TKFeaturesDiagnostics(void) {
   [out appendFormat:@"Font: %@, text size %@, unique labels styled %ld\n",
       TKPick(@"font.family"), TKPick(@"font.textSize"),
       (long)TKFontLabelsStyled];
+  [out appendFormat:@"Custom fonts: %@%@\n",
+      TKSettings.customFontFamilies.count
+          ? [TKSettings.customFontFamilies componentsJoinedByString:@", "]
+          : @"none uploaded",
+      TKSettings.lastCustomFontError
+          ? [NSString stringWithFormat:@"; last upload error: %@",
+                TKSettings.lastCustomFontError] : @""];
   [out appendFormat:@"Menu entries: Settings card injected %ld, "
       @"side drawer row injected %ld, opener %@, last Settings "
       @"screen seen: %@\n",
