@@ -3,7 +3,7 @@
 #import <math.h>
 #import <CoreText/CoreText.h>
 
-NSString *const TKVersion = @"1.0.0-beta.22";
+NSString *const TKVersion = @"1.0.0-beta.23";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -57,6 +57,14 @@ NSString *const TKVersion = @"1.0.0-beta.22";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.23": @[
+      @{@"icon": @"paintpalette", @"title": @"Colour applies instantly",
+        @"description": @"Accent, theme pack and saturation recolour TikTok the moment you pick them, like the font does. No more waiting for the menu to close."},
+      @{@"icon": @"inbox", @"title": @"Colours on inbox and profile",
+        @"description": @"Accent now tints inbox and profile icons and links too, and the selected tab is clearly accent while the rest stay grey — no more all-pale tab bar."},
+      @{@"icon": @"arrow.clockwise", @"title": @"Restart pill when it matters",
+        @"description": @"The restart pill only appears for Default tab, the one setting that needs it, and it now shows in every section. Toasts are dark cards that read on any background."},
+    ],
     @"1.0.0-beta.22": @[
       @{@"icon": @"shield", @"title": @"Launch crash fixed properly",
         @"description": @"Beta 21 could die on the splash screen and safe mode never rescued it. Tokify now installs nothing in the constructor: the safe-mode check runs first, and every hook waits until TikTok has settled. If a launch ever dies, the next one opens with menu entry only."},

@@ -4,6 +4,30 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.23
+
+- **Instant colour (Dieu: "make the color apply faster like the font
+  do")** — accent/theme/saturation changes recolour the tab bar and
+  progress immediately on selection, even with the menu open
+  (appearance objects only, no hierarchy walk under the menu);
+  menu-close apply is next-runloop instead of 0.35s; schedule
+  debounce 0.35s to 0.05s; viewDidAppear re-apply throttle 1.5s to
+  0.4s; accent cached by hex+saturation signature.
+- **Colours on inbox/profile + selected tab** — small icon buttons
+  and link labels on non-feed screens tint accent-on-light
+  (darkened, readable on white), restored on feed/off; badges and
+  centre create untouched. Selected tab is contrast-safe accent,
+  unselected plain grey (real UITabBar and geometry items) instead
+  of all-pale faded accent with no visible selected state.
+  Diagnostics counts inbox/profile tinted.
+- **Restart pill** — audit: Default tab is the only restart-required
+  setting. Pill now exists in every section (it only lived in
+  Presets/Appearance, so Default tab in Features showed nothing),
+  pending state survives rebuilds, import shows it only if Default
+  tab changed, and instant settings (colour/theme/presets/toggles)
+  no longer show it. Toasts are dark cards with white text and an
+  accent border (Midnight toast was white-on-white on profile).
+
 ## 1.0.0-beta.22
 
 - **Launch crash / safe mode (Dieu's beta 21 video: splash ~2s, back
