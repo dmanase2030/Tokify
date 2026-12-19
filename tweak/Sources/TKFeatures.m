@@ -1680,7 +1680,7 @@ static NSInteger TKFontLabelsStyled;
 // comment size comment-only. Scale is relative to each label's own
 // point size and capped, Dynamic Type traits are preserved, and a
 // label already carrying our transformed font is never re-scaled.
-static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
+static UIFont *TKTransformedFont(UIFont *font, UIView *label) {
   // Beta 21: setFont: is a hot hook (2079 transforms in beta 19
   // Diagnostics). Cache the font settings for 1s instead of three
   // settings reads per label, and count UNIQUE labels styled, not
@@ -1708,11 +1708,23 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   if (!familyWanted && scale == 1.0 && captionScale == 1.0 &&
       commentScale == 1.0 && !boldWanted && !TKForceCaptionStyle)
     return font;
-  // Never compound: if TikTok hands back the font we produced, keep it.
-  UIFont *already = objc_getAssociatedObject(label, TKFontTransformedKey);
-  if (already && [font.fontName isEqualToString:already.fontName] &&
-      fabs(font.pointSize - already.pointSize) < 0.01)
-    return font;
+  // Never compound: if TikTok hands back the font we produced under
+  // the SAME settings signature, keep it. Beta 26: if the user
+  // changed family/size since, re-transform from the stored
+  // original point size instead of being stuck on the old font
+  // (comment cells reuse labels across font changes).
+  NSString *sig = [NSString stringWithFormat:@"%@|%.2f|%.2f|%.2f|%d",
+      family, scale, captionScale, commentScale, boldWanted];
+  NSArray *prior = objc_getAssociatedObject(label, TKFontTransformedKey);
+  CGFloat baseSize = font.pointSize;
+  if ([prior isKindOfClass:NSArray.class] && prior.count == 3) {
+    UIFont *already = prior[0];
+    if ([font.fontName isEqualToString:already.fontName] &&
+        fabs(font.pointSize - already.pointSize) < 0.01) {
+      if ([prior[2] isEqualToString:sig]) return font;
+      baseSize = [prior[1] doubleValue] ?: font.pointSize;
+    }
+  }
   // Ancestor walks only when a context-specific setting is on.
   BOOL needsContext = TKForceCaptionStyle || captionScale != 1.0 ||
       commentScale != 1.0 || boldWanted;
@@ -1730,7 +1742,7 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   if (!familyWanted && scale == 1.0 &&
       !(boldWanted && captionContext && !bold))
     return font;
-  CGFloat size = MAX(8, MIN(40, font.pointSize * scale));
+  CGFloat size = MAX(8, MIN(40, baseSize * scale));
   UIFont *result = nil;
   if (familyWanted)
     result = [TKSettings bundledFontForFamily:family size:size bold:bold];
@@ -1750,8 +1762,8 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
     result = [UIFont fontWithDescriptor:descriptor size:size] ?: font;
   }
   if (result != font) {
-    objc_setAssociatedObject(label, TKFontTransformedKey, result,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(label, TKFontTransformedKey,
+        @[result, @(baseSize), sig], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     static const void *TKFontCountedKey = &TKFontCountedKey;
     if (!objc_getAssociatedObject(label, TKFontCountedKey)) {
       objc_setAssociatedObject(label, TKFontCountedKey, @YES,
@@ -1762,9 +1774,88 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   return result;
 }
 
+// Beta 26: comments (and much of TikTok) render through attributed
+// strings — TTTAttributedLabel-style — so the setFont: hook never
+// sees comment text/names/timestamps. Transform the font attribute
+// runs in place, preserving every other attribute (colour, links,
+// paragraph style). Ranges without a font get the view's own font
+// transformed, so plain attributed text still picks the family up.
+static NSAttributedString *TKTransformedAttributed(
+    NSAttributedString *attr, UIView *view) {
+  if (!attr.length || TKSafeMode || TKIsTokifyView(view)) return attr;
+  NSString *family = TKPick(@"font.family") ?: @"System";
+  BOOL familyWanted = family.length &&
+      ![family isEqualToString:@"System"];
+  if (!familyWanted &&
+      TKTextScale(TKPick(@"font.textSize")) == 1.0 &&
+      TKTextScale(TKPick(@"feed.commentSize")) == 1.0 &&
+      TKTextScale(TKPick(@"appearance.captionSize")) == 1.0)
+    return attr;
+  NSMutableAttributedString *out = [attr mutableCopy];
+  __block BOOL changed = NO;
+  [attr enumerateAttribute:NSFontAttributeName
+      inRange:NSMakeRange(0, attr.length) options:0
+      usingBlock:^(id value, NSRange range, BOOL *stop) {
+        UIFont *font = [value isKindOfClass:UIFont.class] ? value : nil;
+        if (!font && [view isKindOfClass:UILabel.class])
+          font = ((UILabel *)view).font;
+        if (!font) return;
+        UIFont *next = TKTransformedFont(font, view);
+        if (next && next != font) {
+          [out addAttribute:NSFontAttributeName value:next range:range];
+          changed = YES;
+        }
+      }];
+  return changed ? out : attr;
+}
+// Force the current font onto a comment subtree: labels (plain +
+// attributed), the comment input field/view and its placeholder.
+// Bounded walk; colours untouched.
+static void TKForceCommentFonts(UIView *root) {
+  if (!root || TKSafeMode) return;
+  __block NSInteger budget = 400;
+  __block void (^walk)(UIView *);
+  void (^visit)(UIView *) = ^(UIView *view) {
+    if (budget-- <= 0 || TKIsTokifyView(view)) return;
+    @try {
+      if ([view isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)view;
+        if (label.attributedText.length)
+          label.attributedText =
+              TKTransformedAttributed(label.attributedText, label);
+        else if (label.font)
+          label.font = TKTransformedFont(label.font, label);
+      } else if ([view isKindOfClass:UITextField.class]) {
+        UITextField *field = (UITextField *)view;
+        if (field.font) field.font = TKTransformedFont(field.font, field);
+        if (field.attributedPlaceholder.length)
+          field.attributedPlaceholder =
+              TKTransformedAttributed(field.attributedPlaceholder, field);
+      } else if ([view isKindOfClass:UITextView.class]) {
+        UITextView *textView = (UITextView *)view;
+        if (textView.attributedText.length)
+          textView.attributedText =
+              TKTransformedAttributed(textView.attributedText, textView);
+        else if (textView.font)
+          textView.font = TKTransformedFont(textView.font, textView);
+      }
+    } @catch (NSException *e) {}
+    for (UIView *sub in [view.subviews copy]) walk(sub);
+  };
+  __weak __block void (^weakWalk)(UIView *) = visit;
+  walk = ^(UIView *view) { weakWalk(view); };
+  // visit captures walk by reference through the block variable;
+  // assign before first call.
+  walk(root);
+}
+
 @interface UILabel (TKLabels)
 - (void)tk_setText:(NSString *)text;
 - (void)tk_setFont:(UIFont *)font;
+- (void)tk_setAttributedText:(NSAttributedString *)text;
+@end
+@interface UITextView (TKFont)
+- (void)tk_fontSetAttributedText:(NSAttributedString *)text;
 @end
 @implementation UILabel (TKLabels)
 - (void)tk_setText:(NSString *)text {
@@ -1797,6 +1888,31 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
     }
   } @catch (NSException *e) { inHook = NO; NSLog(@"[Tokify] setFont: %@", e.reason); }
   [self tk_setFont:font];
+}
+- (void)tk_setAttributedText:(NSAttributedString *)text {
+  static BOOL inHook;
+  @try {
+    if (!inHook && text.length && NSThread.isMainThread) {
+      inHook = YES;
+      text = TKTransformedAttributed(text, self);
+      inHook = NO;
+    }
+  } @catch (NSException *e) { inHook = NO; NSLog(@"[Tokify] setAttributedText: %@", e.reason); }
+  [self tk_setAttributedText:text];
+}
+@end
+@implementation UITextView (TKFont)
+- (void)tk_fontSetAttributedText:(NSAttributedString *)text {
+  static BOOL inHook;
+  @try {
+    if (!inHook && text.length && NSThread.isMainThread &&
+        TKAncestorClassContains(self, @[@"Comment"])) {
+      inHook = YES;
+      text = TKTransformedAttributed(text, self);
+      inHook = NO;
+    }
+  } @catch (NSException *e) { inHook = NO; }
+  [self tk_fontSetAttributedText:text];
 }
 @end
 
@@ -2618,6 +2734,9 @@ static void TKStaggerCell(UIView *cell) {
   // window used to schedule a full hierarchy apply; scroll-settle +
   // viewDidAppear + menu-close cover new screens leanly.
   TKStaggerCell(self);
+  if (self.window && (TKClassContains(self, @[@"Comment"]) ||
+      TKAncestorClassContains(self, @[@"Comment"])))
+    TKForceCommentFonts(self);
 }
 @end
 
@@ -2629,6 +2748,9 @@ static void TKStaggerCell(UIView *cell) {
   [self tk_didMoveToWindow];
   // Full-screen feed cells are not lists; leave them alone.
   if (self.bounds.size.height <= 260) TKStaggerCell(self);
+  if (self.window && (TKClassContains(self, @[@"Comment"]) ||
+      TKAncestorClassContains(self, @[@"Comment"])))
+    TKForceCommentFonts(self);
 }
 @end
 
@@ -4697,6 +4819,9 @@ void TKFeaturesApply(void) {
           if (orig) view.backgroundColor = orig;
         }
         if (containsComments) {
+          // Beta 26: font in comments — text, names, timestamps,
+          // input + placeholder (attributed runs included).
+          TKForceCommentFonts(view);
           // Repair content: alpha back to 1 (unless Tokify hid it),
           // text/title colours back to TikTok originals (undoes
           // beta 18 white-on-dark), dark descendant backgrounds
@@ -5748,6 +5873,10 @@ static void TKInstallCoreHooks(void) {
     TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
     TKSwizzle(UILabel.class, @selector(setText:), @selector(tk_setText:), NO);
     TKSwizzle(UILabel.class, @selector(setFont:), @selector(tk_setFont:), NO);
+    TKSwizzle(UILabel.class, @selector(setAttributedText:),
+              @selector(tk_setAttributedText:), NO);
+    TKSwizzle(UITextView.class, @selector(setAttributedText:),
+              @selector(tk_fontSetAttributedText:), NO);
     TKSwizzle(UIControl.class, @selector(sendActionsForControlEvents:),
               @selector(tk_sendActionsForControlEvents:), NO);
     TKSwizzle(UIViewController.class,

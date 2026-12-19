@@ -2784,31 +2784,65 @@ static UIView *TKLogoTile(CGFloat size) {
         : @"Could not delete that font"];
   }];
 }
+// Beta 26: iCloud fonts (Dieu's minecraft_font.ttf had the cloud
+// icon) may not be downloaded yet — reading them gives nothing and
+// beta 22 failed silently. Start the download, wait, retry for up
+// to ~30s, and always toast the outcome or the exact reason.
+- (void)installPickedFonts:(NSArray<NSURL *> *)urls attempt:(NSInteger)attempt {
+  NSMutableArray<NSURL *> *waiting = [NSMutableArray array];
+  NSMutableArray<NSString *> *added = [NSMutableArray array];
+  NSString *lastError = nil;
+  for (NSURL *url in urls) {
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSNumber *isUbiquitous = nil;
+    [url getResourceValue:&isUbiquitous
+                   forKey:NSURLIsUbiquitousItemKey error:nil];
+    NSString *status = nil;
+    if (isUbiquitous.boolValue)
+      [url getResourceValue:&status
+          forKey:NSURLUbiquitousItemDownloadingStatusKey error:nil];
+    BOOL downloaded = !isUbiquitous.boolValue || !status ||
+        [status isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent];
+    if (!downloaded && attempt < 30) {
+      [NSFileManager.defaultManager
+          startDownloadingUbiquitousItemAtURL:url error:nil];
+      [waiting addObject:url];
+      if (scoped) [url stopAccessingSecurityScopedResource];
+      continue;
+    }
+    NSString *error = nil;
+    NSString *family = [TKSettings installCustomFontAtURL:url
+                                             errorMessage:&error];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    if (family && ![added containsObject:family]) [added addObject:family];
+    if (error) lastError = error;
+  }
+  if (waiting.count) {
+    if (attempt == 0)
+      [self toast:@"Downloading that font from iCloud..."];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+        dispatch_get_main_queue(), ^{
+          [weakSelf installPickedFonts:urls attempt:attempt + 1];
+        });
+    return;
+  }
+  if (added.count)
+    [TKSettings.shared setString:added.firstObject forKey:@"font.family"];
+  [self dismissViewControllerAnimated:YES completion:^{
+    [self rebuild];
+    [self toast:added.count
+        ? [NSString stringWithFormat:@"Font added: %@. It is selected — "
+            @"close the menu to see it in TikTok",
+            [added componentsJoinedByString:@", "]]
+        : lastError ?: @"That file is not a usable .ttf/.otf font"];
+  }];
+}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
   if (self.pickingFont) {
     self.pickingFont = NO;
-    NSMutableArray<NSString *> *added = [NSMutableArray array];
-    NSString *lastError = nil;
-    for (NSURL *url in urls) {
-      BOOL scoped = [url startAccessingSecurityScopedResource];
-      NSString *error = nil;
-      NSString *family = [TKSettings installCustomFontAtURL:url
-                                               errorMessage:&error];
-      if (scoped) [url stopAccessingSecurityScopedResource];
-      if (family && ![added containsObject:family]) [added addObject:family];
-      if (error) lastError = error;
-    }
-    if (added.count)
-      [TKSettings.shared setString:added.firstObject forKey:@"font.family"];
-    [self dismissViewControllerAnimated:YES completion:^{
-      [self rebuild];
-      [self toast:added.count
-          ? [NSString stringWithFormat:@"Font added: %@. It is selected — "
-              @"close the menu to see it in TikTok",
-              [added componentsJoinedByString:@", "]]
-          : lastError ?: @"That file is not a usable .ttf/.otf font"];
-    }];
+    [self installPickedFonts:urls attempt:0];
     return;
   }
   NSURL *url = urls.firstObject;
