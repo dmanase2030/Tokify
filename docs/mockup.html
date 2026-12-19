@@ -918,7 +918,7 @@ var SECTIONS = [
    ['confirmFollow','Confirm follow','Ask before following an account','userPlus','t',false],
    ['copyDesc','Copy description','Long-press a caption to copy its text','copy','t',true],
    ['safariLinks','Open links in Safari','Open links in Safari instead of TikTok\'s browser','compass','t',false],
-   ['defaultTab','Default tab','Tab TikTok opens on. Applies from next launch','home','p','For You',['Following','For You','Profile']],
+   ['defaultTab','Default tab','Tab TikTok opens on. Needs a restart — Tokify shows the restart pill','home','p','For You',['Following','For You','Profile']],
    ['noPullRefresh','Disable pull-to-refresh','Stop pull-down from reloading the feed','refresh','t',false],
    ['exactCounts','Exact counts','Show 12,408 instead of 12.4K, where TikTok exposes the real count','hash','t',false],
    ['showDate','Show upload date','Show upload age by the username, where TikTok exposes it','file','t',false],
@@ -1083,6 +1083,7 @@ function defaultState() {
 }
 var state = defaultState();
 var currentSection = null;
+var restartPending = false;
 var liked = false;
 var query = '';
 
@@ -1307,7 +1308,7 @@ function refreshPreview(){
 function appearancePanels(){
   return '<div class="panel">' +
       '<div class="panel-head"><h3>Accent colour</h3><span class="cur" id="accentName">' + esc(state.accentName) + '</span></div>' +
-      '<div class="hint">Recolours the menu now, TikTok when you close it.</div>' +
+      '<div class="hint">Recolours the menu and TikTok instantly.</div>' +
       '<div class="dots">' + ACCENTS.map(function(a){
         return '<button type="button" class="dot' + (state.accent === a[1] ? ' sel' : '') + '" data-accent="' + a[1] + '" data-accent-name="' + a[0] + '" style="background:' + a[1] + '" aria-label="' + a[0] + ' accent">' + icon('check', 18, 3) + '</button>';
       }).join('') + '</div>' +
@@ -1322,21 +1323,16 @@ function appearancePanels(){
 function openSection(id){
   var sec = sectionById(id), idx = SECTIONS.indexOf(sec);
   currentSection = id;
-  var extra = '';
-  if (id === 'appearance') {
-    extra = '<div class="restart" id="restartBanner">' + badge('refresh', 26) +
-      '<div class="txt"><b>Restart to apply</b><span>Closes TikTok; reopen to apply.</span></div>' +
-      '<div class="acts"><button type="button" class="btn-soft" data-restart="later">Later</button>' +
-      '<button type="button" class="btn-solid" data-restart="now">Restart now</button></div></div>' +
-      previewHTML() + appearancePanels();
-  }
-  if (['features','fun','hide','avatar','myname','font'].indexOf(id) > -1) extra = previewHTML();
-  if (id === 'presets') {
-    extra = '<div class="restart" id="restartBanner">' + badge('refresh', 26) +
-      '<div class="txt"><b>Restart to apply</b><span>Closes TikTok; reopen to apply.</span></div>' +
-      '<div class="acts"><button type="button" class="btn-soft" data-restart="later">Later</button>' +
-      '<button type="button" class="btn-solid" data-restart="now">Restart now</button></div></div>';
-  }
+  /* Beta 23: restart pill in every section, shown only for
+     Default tab (the one restart-required setting). Colour and
+     everything else apply instantly / on close. */
+  var extra = '<div class="restart' + (restartPending ? ' show' : '') +
+    '" id="restartBanner">' + badge('refresh', 26) +
+    '<div class="txt"><b>Restart to apply</b><span>Closes TikTok; reopen to apply.</span></div>' +
+    '<div class="acts"><button type="button" class="btn-soft" data-restart="later">Later</button>' +
+    '<button type="button" class="btn-solid" data-restart="now">Restart now</button></div></div>';
+  if (id === 'appearance') extra += previewHTML() + appearancePanels();
+  if (['features','fun','hide','avatar','myname','font'].indexOf(id) > -1) extra += previewHTML();
   if (id === 'appicon') {
     extra = '<div class="panel"><div class="panel-head"><h3>Heads up</h3></div>' +
       '<div class="hint">Blocked by iOS, not by Tokify. iOS only allows alternate icons the app bundle already ships, and the icon shape can never change.</div></div>';
@@ -1350,7 +1346,7 @@ function openSection(id){
     '<span class="page-index">' + countText + ' &middot; ' + (idx + 1) + ' / ' + SECTIONS.length + '</span></div></div>' +
     extra +
     '<div class="group">' + sec.rows.map(function(r){ return rowHTML(sec, r, false); }).join('') + '</div>' +
-    '<div class="page-note">Changes save right away and apply when you close the menu.</div>' +
+    '<div class="page-note">Colour applies instantly. Everything else applies when you close the menu.</div>' +
     '<div class="done-wrap"><button type="button" class="done" data-back>Done</button></div>';
   $('pageScroll').scrollTop = 0;
   page.classList.add('open');
@@ -1370,6 +1366,7 @@ function closeSection(){
   renderHome();
 }
 function showRestart(){
+  restartPending = true;
   var b = $('restartBanner');
   if (b) b.classList.add('show');
 }
@@ -1499,7 +1496,7 @@ function customAccentSheet(){
     if (!/^#[0-9a-f]{6}$/.test(hex)) { toast('Use 6 hex digits, like #ff6fb5'); return; }
     state.accent = hex; state.accentName = hex;
     syncChrome(); closeSheet(); toast('Accent ' + hex);
-    if (currentSection) { openSection(currentSection); showRestart(); } else renderHome();
+    if (currentSection) openSection(currentSection); else renderHome();
   });
 }
 
@@ -1646,7 +1643,7 @@ function setToggle(key, btn){
     return;
   }
   syncChrome();
-  if (f.sec.id === 'appearance') { showRestart(); refreshPreview(); }
+  refreshPreview();
   refreshPreview();
   var stat = $('statOn'); if (stat) stat.textContent = totalOn();
   var ch = $('statChanged'); if (ch) ch.textContent = changedCount();
@@ -1682,7 +1679,7 @@ screenEl.addEventListener('click', function(e){
       var keepScroll = $('pageScroll').scrollTop;
       openSection(currentSection);
       $('pageScroll').scrollTop = keepScroll;
-      if (f.sec.id === 'appearance') showRestart();
+      if (key === 'features.defaultTab') showRestart();
     } else renderHome();
     return;
   }
@@ -1716,11 +1713,12 @@ screenEl.addEventListener('click', function(e){
       d.classList.toggle('sel', d.getAttribute('data-accent') === state.accent);
     });
     var name = $('accentName'); if (name) name.textContent = state.accentName;
-    showRestart();
+    toast('Accent applied');
     return;
   }
   if ((el = e.target.closest('[data-restart]'))) {
     if (el.getAttribute('data-restart') === 'later') {
+      restartPending = false;
       $('restartBanner').classList.remove('show');
       toast('Applies next time TikTok opens');
     } else {
@@ -1730,6 +1728,7 @@ screenEl.addEventListener('click', function(e){
       splash.classList.add('show');
       setTimeout(function(){
         splash.classList.remove('show');
+        restartPending = false;
         var b = $('restartBanner'); if (b) b.classList.remove('show');
         toast('TikTok closed — reopen to apply');
       }, 1250);

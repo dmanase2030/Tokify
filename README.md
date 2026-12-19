@@ -210,8 +210,7 @@ sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
   text over video, streamer mode also hides the username
 - Presets (beta 4): Clean Feed / Creator / Minimal / Max Fun one-tap
   bundles of existing settings + accent, and Save my preset / My preset
-  for your own setup. Applying shows the restart banner when appearance
-  keys changed; export/reset make it reversible
+  for your own setup. Colour applies instantly; export/reset make it reversible
 - Menu gestures (beta 4, button removed beta 12): open Tokify with
   shake (default), two-finger tap, or long-press the profile tab, plus
   the Settings card and side-drawer row
@@ -240,8 +239,8 @@ sleep timer from beta 1; the beta 2 list below; beta 3/4 additions marked)
 - Theme packs (beta 5): Mint (the original look, default), Larpz Pink,
   Midnight, Sunset, Mono — menu colours, accent and saturation change
   together, feed accent included. A custom accent overrides the pack
-  accent until the pack is reapplied; changing pack shows the restart
-  banner like presets do
+  accent until the pack is reapplied; changing pack recolours TikTok
+  instantly
 - Custom accent (beta 5): Appearance > Custom accent takes any #RRGGBB
   hex with a live swatch and inline validation (invalid hex is rejected,
   never applied), plus the last 8 colours as recents
