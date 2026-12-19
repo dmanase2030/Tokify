@@ -78,14 +78,28 @@ static void TKCrumb(NSString *event) {
 // saturation, so the Saturation slider and theme packs change TikTok's
 // tinted UI too, not only the menu preview.
 static UIColor *TKAppearanceAccent(void) {
+  // Beta 23: cached by hex+saturation signature. Colour apply is
+  // instant now (fast path on selection, no menu-close debounce),
+  // and this is read by every tinted surface on every apply.
+  static UIColor *cached;
+  static NSString *cachedSig;
+  NSString *sig = [NSString stringWithFormat:@"%@|%.1f",
+      TKSettings.shared.accentHex, TKSettings.shared.saturation];
+  if (cached && [cachedSig isEqualToString:sig]) return cached;
   UIColor *accent = TKSettings.shared.accentColor;
   double saturation = TKSettings.shared.saturation;
-  if (saturation == 100) return accent;
-  CGFloat hue = 0, sat = 0, bright = 0, alpha = 0;
-  if (![accent getHue:&hue saturation:&sat brightness:&bright alpha:&alpha])
-    return accent;
-  sat = MAX(0, MIN(1, sat * saturation / 100.0));
-  return [UIColor colorWithHue:hue saturation:sat brightness:bright alpha:alpha];
+  UIColor *result = accent;
+  if (saturation != 100) {
+    CGFloat hue = 0, sat = 0, bright = 0, alpha = 0;
+    if ([accent getHue:&hue saturation:&sat brightness:&bright alpha:&alpha]) {
+      sat = MAX(0, MIN(1, sat * saturation / 100.0));
+      result = [UIColor colorWithHue:hue saturation:sat
+                          brightness:bright alpha:alpha];
+    }
+  }
+  cached = result;
+  cachedSig = sig;
+  return result;
 }
 static UIColor *TKOnAccentInk(UIColor *accent) {
   CGFloat r = 0, g = 0, b = 0, a = 0;
@@ -117,8 +131,8 @@ static UIColor *TKAccentOnLight(void) {
   CGFloat h = 0, s = 0, b = 0, a = 0;
   if (![accent getHue:&h saturation:&s brightness:&b alpha:&a])
     return accent;
-  return [UIColor colorWithHue:h saturation:MAX(s, 0.55)
-                    brightness:MIN(b, 0.62) alpha:1];
+  return [UIColor colorWithHue:h saturation:MAX(s, 0.68)
+                    brightness:MIN(b, 0.50) alpha:1];
 }
 static UIColor *TKAccentOnDark(void) {
   UIColor *accent = TKAppearanceAccent();
@@ -358,6 +372,7 @@ static NSInteger TKEntrySettingsInjected, TKEntryDrawerInjected;
 // Beta 13 appearance counters: proof in Diagnostics that Appearance
 // landed in TikTok itself, not only in Tokify's menu.
 static NSInteger TKAppearTabTinted, TKAppearRailTinted, TKAppearTopTinted;
+static NSInteger TKAppearLightTinted;
 static NSInteger TKAppearCaptions, TKAppearAvatars, TKAppearFollow;
 static NSInteger TKAppearProfileGrids;
 static void TKLogHook(NSString *entry) {
@@ -452,8 +467,10 @@ void TKFeaturesMenuClosed(void) {
         (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
         ^{ TKAdvanceStage(4); });
   }
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-      (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  // Beta 23: colour (and everything else) lands the moment the
+  // menu closes — next runloop, no 0.35s debounce. Font felt
+  // instant; colour now does too.
+  dispatch_async(dispatch_get_main_queue(), ^{
     TKGuarded(@"applyAfterMenuClose", ^{ TKFeaturesApply(); });
   });
   if (TKRecoveryMessage) TKToast(TKRecoveryMessage);
@@ -565,7 +582,12 @@ static void TKToast(NSString *message) {
   UIColor *accent = TKAppearanceAccent();
   UIView *card = [UIView new];
   card.tag = 0x544B54;
-  card.backgroundColor = accent;
+  // Beta 23: dark card, white text, accent border. Accent-fill with
+  // computed ink washed out on light surfaces (Midnight pale blue
+  // toast was white-on-white over Dieu's profile screenshot).
+  card.backgroundColor = [UIColor colorWithWhite:0.07 alpha:0.94];
+  card.layer.borderWidth = 1;
+  card.layer.borderColor = [accent colorWithAlphaComponent:0.65].CGColor;
   card.layer.cornerRadius = 18;
   card.layer.cornerCurve = kCACornerCurveContinuous;
   card.layer.shadowColor = UIColor.blackColor.CGColor;
@@ -577,7 +599,7 @@ static void TKToast(NSString *message) {
   UILabel *label = [UILabel new];
   label.text = message;
   label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
-  label.textColor = TKOnAccentInk(accent);
+  label.textColor = UIColor.whiteColor;
   label.textAlignment = NSTextAlignmentCenter;
   label.numberOfLines = 0;
   label.lineBreakMode = NSLineBreakByWordWrapping;
@@ -1893,7 +1915,7 @@ static BOOL TKBypassConfirm;
   if (![NSStringFromClass(self.class) hasPrefix:@"TK"]) {
     static NSTimeInterval lastApply;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-    if (now - lastApply > 1.5) {
+    if (now - lastApply > 0.4) {
       lastApply = now;
       dispatch_async(dispatch_get_main_queue(), ^{
         TKFeaturesScheduleApply();
@@ -2797,22 +2819,31 @@ static void TKApplyTabBar(void) {
     UITabBarAppearance *appearance = [UITabBarAppearance new];
     [appearance configureWithDefaultBackground];
     if (coloursAccent) {
-      // Selected icon + label in accent, unselected in faded accent:
-      // visible in TikTok the moment the menu closes.
-      appearance.stackedLayoutAppearance.selected.iconColor = accent;
+      // Beta 23: selected in contrast-safe accent (darkened on a
+      // light bar, brightened on dark), unselected in plain grey.
+      // Faded-accent unselected made every tab pale blue with no
+      // visible selected state (Dieu's inbox/profile screenshots).
+      UIColor *selected = dark ? TKAccentOnDark() : TKAccentOnLight();
+      UIColor *normal = dark ? [UIColor colorWithWhite:1 alpha:0.62]
+                             : [UIColor colorWithWhite:0 alpha:0.52];
+      appearance.stackedLayoutAppearance.selected.iconColor = selected;
       appearance.stackedLayoutAppearance.selected.titleTextAttributes =
-          @{NSForegroundColorAttributeName: accent};
-      appearance.stackedLayoutAppearance.normal.iconColor =
-          [accent colorWithAlphaComponent:0.55];
+          @{NSForegroundColorAttributeName: selected};
+      appearance.stackedLayoutAppearance.normal.iconColor = normal;
       appearance.stackedLayoutAppearance.normal.titleTextAttributes =
-          @{NSForegroundColorAttributeName:
-                [accent colorWithAlphaComponent:0.55]};
-      appearance.inlineLayoutAppearance.selected.iconColor = accent;
-      appearance.inlineLayoutAppearance.normal.iconColor =
-          [accent colorWithAlphaComponent:0.55];
-      appearance.compactInlineLayoutAppearance.selected.iconColor = accent;
-      appearance.compactInlineLayoutAppearance.normal.iconColor =
-          [accent colorWithAlphaComponent:0.55];
+          @{NSForegroundColorAttributeName: normal};
+      appearance.inlineLayoutAppearance.selected.iconColor = selected;
+      appearance.inlineLayoutAppearance.selected.titleTextAttributes =
+          @{NSForegroundColorAttributeName: selected};
+      appearance.inlineLayoutAppearance.normal.iconColor = normal;
+      appearance.inlineLayoutAppearance.normal.titleTextAttributes =
+          @{NSForegroundColorAttributeName: normal};
+      appearance.compactInlineLayoutAppearance.selected.iconColor = selected;
+      appearance.compactInlineLayoutAppearance.selected.titleTextAttributes =
+          @{NSForegroundColorAttributeName: selected};
+      appearance.compactInlineLayoutAppearance.normal.iconColor = normal;
+      appearance.compactInlineLayoutAppearance.normal.titleTextAttributes =
+          @{NSForegroundColorAttributeName: normal};
       TKAppearTabTinted++;
     }
     if (adaptive) {
@@ -2835,10 +2866,10 @@ static void TKApplyTabBar(void) {
     bar.standardAppearance = appearance;
     bar.scrollEdgeAppearance = appearance;
     bar.backgroundColor = appearance.backgroundColor;
-    bar.tintColor = accent;
-    bar.unselectedItemTintColor = coloursAccent
-        ? [accent colorWithAlphaComponent:0.55]
-        : [UIColor colorWithWhite:dark ? 1 : 0 alpha:0.65];
+    bar.tintColor = coloursAccent
+        ? (dark ? TKAccentOnDark() : TKAccentOnLight()) : accent;
+    bar.unselectedItemTintColor =
+        [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.62 : 0.52];
     if (newTabBar) {
       // Beta 18: radius only, never clip. clipsToBounds on the bar
       // cut the top off tab icons (Profile in Dieu's screenshot)
@@ -3725,9 +3756,11 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         continue;
       }
       BOOL selected = (NSInteger)i == selectedItem;
-      UIColor *colour = selected ? accent
-          : coloursAccent ? [accent colorWithAlphaComponent:0.55]
-                          : grey;
+      // Beta 23: selected = contrast-safe accent, rest = grey.
+      // All-pale-accent hid which tab was selected on light bars.
+      UIColor *colour = selected
+          ? (darkBar ? TKAccentOnDark() : TKAccentOnLight())
+          : grey;
       if (selected || coloursAccent) tabTinted++;
       TKStoreOnce(item, TKOrigTintKey, item.tintColor);
       item.tintColor = colour;
@@ -4078,6 +4111,52 @@ static BOOL TKCleanSessionOn;
 // menu is presented, hierarchy-affecting apply is deferred to menu
 // close (cheap things — player rate, progress — still update live in
 // the settingsChanged observer).
+// Beta 23 instant colour: when accent/theme/saturation changes,
+// recolour the tab bar + progress immediately, even with the menu
+// open (no hierarchy walk, no tab surgery — appearance objects
+// only, the beta 9 menu-open crash path stays avoided). The full
+// walk still runs on menu close / schedule and recolours rail,
+// captions, inbox and profile.
+static NSString *TKColourSignature(void) {
+  return [NSString stringWithFormat:@"%@|%.1f|%@|%d|%d",
+      TKSettings.shared.accentHex, TKSettings.shared.saturation,
+      TKPick(@"appearance.themePack"),
+      TKOn(@"appearance.coloursAccent"), TKOn(@"appearance.bgAccent")];
+}
+static void TKApplyColourFast(void) {
+  if (TKSafeMode || TKStage < 2) return;
+  TKGuarded(@"colourFast", ^{
+    UITabBar *bar = TKTabController.tabBar;
+    if (bar && TKOn(@"appearance.coloursAccent")) {
+      BOOL dark = bar.traitCollection.userInterfaceStyle !=
+                  UIUserInterfaceStyleLight;
+      UIColor *selected = dark ? TKAccentOnDark() : TKAccentOnLight();
+      UIColor *normal = dark ? [UIColor colorWithWhite:1 alpha:0.62]
+                             : [UIColor colorWithWhite:0 alpha:0.52];
+      UITabBarAppearance *appearance = [UITabBarAppearance new];
+      [appearance configureWithDefaultBackground];
+      appearance.stackedLayoutAppearance.selected.iconColor = selected;
+      appearance.stackedLayoutAppearance.selected.titleTextAttributes =
+          @{NSForegroundColorAttributeName: selected};
+      appearance.stackedLayoutAppearance.normal.iconColor = normal;
+      appearance.stackedLayoutAppearance.normal.titleTextAttributes =
+          @{NSForegroundColorAttributeName: normal};
+      appearance.inlineLayoutAppearance.selected.iconColor = selected;
+      appearance.inlineLayoutAppearance.normal.iconColor = normal;
+      appearance.compactInlineLayoutAppearance.selected.iconColor = selected;
+      appearance.compactInlineLayoutAppearance.normal.iconColor = normal;
+      appearance.backgroundColor =
+          [TKAppearanceAccent() colorWithAlphaComponent:
+              TKOn(@"appearance.bgAccent") ? 0.25 : 0.12];
+      appearance.shadowColor = UIColor.clearColor;
+      bar.standardAppearance = appearance;
+      bar.scrollEdgeAppearance = appearance;
+      bar.tintColor = selected;
+      bar.unselectedItemTintColor = normal;
+    }
+    TKUpdateProgress();
+  });
+}
 static void TKFeaturesScheduleApply(void) {
   if (!NSThread.isMainThread) {
     dispatch_async(dispatch_get_main_queue(), ^{ TKFeaturesScheduleApply(); });
@@ -4085,8 +4164,10 @@ static void TKFeaturesScheduleApply(void) {
   }
   if (TKMenuPresented) { TKApplyPending = YES; return; }
   NSInteger generation = ++TKScheduleGeneration;
+  // Beta 23: 0.35s -> 0.05s. Still coalesces preset/toggle bursts
+  // via the generation token, but a single change feels instant.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-      (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     if (generation != TKScheduleGeneration) return; // superseded
     if (TKMenuPresented) { TKApplyPending = YES; return; }
     TKGuarded(@"scheduledApply", ^{ TKFeaturesApply(); });
@@ -4172,6 +4253,7 @@ void TKFeaturesApply(void) {
         (long)TKApplyCount, (long)TKStage]);
   }
   TKAppearTabTinted = 0;
+  TKAppearLightTinted = 0;
   TKAppearAvatars = 0;
   TKAppearProfileGrids = 0;
   UIWindow *window = TKAppWindow();
@@ -4216,6 +4298,10 @@ void TKFeaturesApply(void) {
   // the geometry pass proves this is the feed. Position alone
   // whited inbox/profile list text on white (ghost text).
   __block NSMutableArray<UILabel *> *contrastCandidates =
+      [NSMutableArray array];
+  // Beta 23: inbox/profile icon buttons + link labels, tinted
+  // after the walk only if this screen is NOT the feed.
+  __block NSMutableArray<UIView *> *lightCandidates =
       [NSMutableArray array];
   TKWalk(window, 0, ^(UIView *view) {
     if (TKIsTokifyView(view)) return;
@@ -4597,6 +4683,46 @@ void TKFeaturesApply(void) {
         scroll.refreshControl = nil;
       }
     }
+    // Beta 23 light-surface candidates: small icon-only buttons
+    // (profile top buttons, profile tab icons, inbox actions) and
+    // link-style labels. Excludes rail, tab zone, centre create,
+    // Follow (handled above), and badge-carrying buttons (badge
+    // counts stay TikTok red). Collected only; tinted post-walk
+    // when the screen proves not to be the feed, restored on feed
+    // or when colours-in-accent is off.
+    if ([view isKindOfClass:UIButton.class]) {
+      UIButton *button = (UIButton *)view;
+      CGRect bf = [view convertRect:view.bounds toView:window];
+      NSString *blabel = (view.accessibilityLabel ?: @"").lowercaseString;
+      BOOL iconOnly = ![button titleForState:UIControlStateNormal].length;
+      BOOL badge = NO;
+      for (UIView *sub in button.subviews)
+        if ([sub isKindOfClass:UILabel.class] &&
+            ((UILabel *)sub).text.length &&
+            ((UILabel *)sub).text.length <= 3 &&
+            [((UILabel *)sub).text
+                stringByTrimmingCharactersInSet:
+                    NSCharacterSet.decimalDigitCharacterSet].length == 0)
+          badge = YES;
+      if (iconOnly && !badge &&
+          bf.size.width >= 24 && bf.size.width <= 64 &&
+          bf.size.height >= 24 && bf.size.height <= 64 &&
+          bf.origin.y > 56 && bf.origin.y < windowHeight * 0.86 &&
+          !(bf.origin.x > window.bounds.size.width * 0.82 &&
+            bf.origin.y > windowHeight * 0.35) &&
+          ![blabel containsString:@"create"] &&
+          ![blabel containsString:@"follow"] &&
+          !TKAncestorClassContains(view, @[@"TabBar", @"Tabbar"]))
+        [lightCandidates addObject:button];
+    }
+    if ([view isKindOfClass:UILabel.class]) {
+      UILabel *label = (UILabel *)view;
+      NSString *text = label.text ?: @"";
+      if (([text hasPrefix:@"View "] || [text hasPrefix:@"See more"] ||
+           [text hasPrefix:@"See all"]) &&
+          text.length < 60)
+        [lightCandidates addObject:label];
+    }
     if ([view isKindOfClass:UILabel.class] &&
         (highContrast || objc_getAssociatedObject(view, TKOrigShadowKey))) {
       CGRect frame = [view convertRect:view.bounds toView:window];
@@ -4611,6 +4737,22 @@ void TKFeaturesApply(void) {
   TKGeometryApply(window, hideRail, hideCaption, hideTabs, hideLive);
   {
     BOOL feedChrome = TKDetectRail > 0 || TKDetectTopTabs > 0;
+    // Beta 23: colours on inbox/profile too. Accent-on-light
+    // (darkened) so icons/links read on white; originals restore
+    // on the feed or when colours-in-accent turns off.
+    for (UIView *candidate in lightCandidates) {
+      BOOL tint = !feedChrome && coloursAccent;
+      if ([candidate isKindOfClass:UIButton.class]) {
+        TKTintSubtree(candidate, TKAccentOnLight(), tint, 0);
+        if (tint) TKAppearLightTinted++;
+      } else if ([candidate isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)candidate;
+        TKStoreOnce(label, TKOrigTextKey, label.textColor);
+        label.textColor = tint ? TKAccentOnLight()
+                               : TKStored(label, TKOrigTextKey);
+        if (tint) TKAppearLightTinted++;
+      }
+    }
     for (UILabel *label in contrastCandidates) {
       if (feedChrome && highContrast) TKStyleCaptionLabel(label);
       else TKRestoreCaptionLabel(label);
@@ -5261,7 +5403,7 @@ static void TKInjectSideDrawerEntry(UIViewController *vc) {
 static NSString *TKApplyBlockedReason(void) {
   if (TKSafeMode) return @"safe mode (previous launch crashed)";
   if (TKUpdatePaused) return @"update pause (open menu once)";
-  if (TKMenuPresented) return @"menu open (applies on close)";
+  if (TKMenuPresented) return @"menu open (colour live, rest on close)";
   if (TKStage < 3)
     return [NSString stringWithFormat:@"still staging (stage %ld of 4)",
             (long)TKStage];
@@ -5311,11 +5453,12 @@ NSString *TKFeaturesDiagnostics(void) {
       TKOn(@"feed.hideShop") ? @"on" : @"off"];
   [out appendFormat:@"Appearance in TikTok last apply: tab tinted %ld, "
       @"rail tinted %ld, top tabs tinted %ld, captions styled %ld, "
-      @"avatars styled %ld, follow tinted %ld, profile grids %ld\n",
+      @"avatars styled %ld, follow tinted %ld, profile grids %ld, "
+      @"inbox/profile tinted %ld\n",
       (long)TKAppearTabTinted, (long)TKAppearRailTinted,
       (long)TKAppearTopTinted, (long)TKAppearCaptions,
       (long)TKAppearAvatars, (long)TKAppearFollow,
-      (long)TKAppearProfileGrids];
+      (long)TKAppearProfileGrids, (long)TKAppearLightTinted];
   [out appendFormat:@"Colour engine: accent %@ saturation %d%%, "
       @"colours-in-accent %@, backgrounds %@\n",
       TKSettings.shared.accentHex, (int)TKSettings.shared.saturation,
@@ -5672,6 +5815,12 @@ static void TKRegisterFeatureObservers(void) {
                              forCreator:TKCurrentAuthor];
     }
     TKLastGlobalSpeed = globalSpeed;
+    // Beta 23: colour changes land instantly, menu open or not.
+    static NSString *lastColourSig;
+    NSString *colourSig = TKColourSignature();
+    if (lastColourSig && ![colourSig isEqualToString:lastColourSig])
+      TKApplyColourFast();
+    lastColourSig = colourSig;
     AVPlayer *player = TKCurrentPlayer;
     if (player && player.rate > 0) player.rate = TKDesiredRate();
     TKGuarded(@"settingsChanged", ^{
