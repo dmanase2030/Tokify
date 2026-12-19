@@ -3,7 +3,7 @@
 #import <math.h>
 #import <CoreText/CoreText.h>
 
-NSString *const TKVersion = @"1.0.0-beta.24";
+NSString *const TKVersion = @"1.0.0-beta.25";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -57,6 +57,14 @@ NSString *const TKVersion = @"1.0.0-beta.24";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.25": @[
+      @{@"icon": @"rectangle.3.group", @"title": @"Menu, remade",
+        @"description": @"The approved mockup, built in: compact header with the BETA pill inline, hero clear of search, smaller section cards with clean icons, iOS-style switches and a normal Done bar."},
+      @{@"icon": @"sparkles", @"title": @"Animations everywhere",
+        @"description": @"Cards stagger in and scale when pressed, switches spring, stats count up, chips and accent dots pop. Turn on Reduce motion (Tokify or iOS) and everything is instant."},
+      @{@"icon": @"textformat", @"title": @"Upload your font, fixed",
+        @"description": @"Font files were greyed out in Files and failures were silent. Every font type is selectable now, the file is validated from its bytes, and if anything fails the toast and Diagnostics name the reason."},
+    ],
     @"1.0.0-beta.24": @[
       @{@"icon": @"shield", @"title": @"Feed-scroll crash fixed",
         @"description": @"Your Diagnostics named it: launch died inside the feed-scroll apply. That group only watches scrolling for motion blur, so it no longer walks TikTok's view tree when motion blur is off, and the walk itself is capped and cached. Auto-scroll is untouched."},

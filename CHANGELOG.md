@@ -4,6 +4,28 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.25
+
+- **Menu redesign (Dieu approved the mockup: "Build it like this")** —
+  compact header with BETA pill inline beside the title, one-line
+  subtitle, hero unclipped below search with stats/quick chips,
+  smaller 2-column section cards with clean line icons on soft accent
+  tiles, iOS-style spring switches, grouped subpage rows, normal
+  48pt Done bar.
+- **Animations** — entrance stagger, card/chip press scale, switch
+  spring, hero stats count-up, accent-dot press pop; page push/pop
+  stays navigation-animated. Instant under Tokify or iOS reduced
+  motion.
+- **Custom font upload fix (Dieu: "I still can't add my custom
+  font")** — UTTypeFont alone greyed .ttf/.otf out in Files; picker
+  now names ttf/otf/ttc types explicitly plus a data fallback.
+  Install reads the security-scoped file to bytes, validates
+  descriptors from a temp copy (provider URLs can parse empty),
+  falls back to PostScript/filename when family is missing, writes
+  atomically, registers, and verifies the font resolves. Every
+  failure carries a human reason to the toast and Diagnostics
+  (custom fonts list + last upload error). Cancel resets state.
+
 ## 1.0.0-beta.24
 
 - **Feed-scroll apply crash (Dieu's beta 22 Diagnostics breadcrumbs:
