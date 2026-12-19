@@ -2692,8 +2692,9 @@ static void TKApplyTabBar(void) {
     } else if (newTabBar) {
       appearance.backgroundEffect = [UIBlurEffect
           effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+      // Beta 20: translucent dark over blur, not solid black.
       appearance.backgroundColor =
-          [[TKSettings colorFromHex:@"#0d120e"] colorWithAlphaComponent:0.82];
+          [UIColor colorWithWhite:0.04 alpha:0.72];
     } else {
       appearance.backgroundColor =
           [accent colorWithAlphaComponent:bgAccent ? 0.25 : 0.12];
@@ -3768,19 +3769,17 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
         ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       }
       if (capsule) {
-        UIColor *pill = (TKOn(@"appearance.adaptive") || coloursAccent ||
-                         TKOn(@"appearance.bgAccent"))
-            ? [accent colorWithAlphaComponent:
-                   TKOn(@"appearance.bgAccent") ? 0.38 : 0.24]
-            : [UIColor colorWithWhite:0 alpha:0.45];
+        // Beta 20: subtle translucent-dark pill, accent border
+        // only. Accent-fill at 0.24-0.38 over a light video made a
+        // huge pale-green slab with black labels (Dieu's shot).
+        UIColor *pill = [UIColor colorWithWhite:0 alpha:0.38];
         topTabParent.backgroundColor = pill;
         topTabParent.layer.cornerRadius =
             MAX(14, topTabParent.bounds.size.height / 2);
         topTabParent.layer.cornerCurve = kCACornerCurveContinuous;
         topTabParent.layer.borderWidth = 1;
-        topTabParent.layer.borderColor = coloursAccent
-            ? [accent colorWithAlphaComponent:0.55].CGColor
-            : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        topTabParent.layer.borderColor =
+            [accent colorWithAlphaComponent:0.55].CGColor;
         topTabParent.clipsToBounds = NO;
         // Labels on top, readable: bring each label's direct child
         // of the pill to front and set ink that contrasts the pill.
@@ -3794,8 +3793,12 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
             if ([sub isKindOfClass:UILabel.class]) {
               UILabel *label = (UILabel *)sub;
               TKStoreOnce(label, TKOrigTextKey, label.textColor);
-              label.textColor = coloursAccent
-                  ? TKOnAccentInk(accent) : UIColor.whiteColor;
+              // White on the dark pill; selected (bold) full
+              // white, the rest softened — never black ink.
+              BOOL selected = (label.font.fontDescriptor.symbolicTraits &
+                               UIFontDescriptorTraitBold) != 0;
+              label.textColor = selected ? UIColor.whiteColor
+                  : [UIColor colorWithWhite:1 alpha:0.72];
             }
           });
         }
@@ -3865,8 +3868,7 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
           ? [accent colorWithAlphaComponent:0.22]
           : coloursAccent
               ? [accent colorWithAlphaComponent:0.12]
-              : [[TKSettings colorFromHex:@"#0d120e"]
-                    colorWithAlphaComponent:0.88];
+              : [UIColor colorWithWhite:0.04 alpha:0.72];
       if (newTabBar) {
         tabContainer.layer.cornerRadius =
             MIN(24, tabContainer.bounds.size.height / 2);
@@ -4247,19 +4249,26 @@ void TKFeaturesApply(void) {
       if (TKOn(@"appearance.capsuleTabs") &&
           view.bounds.size.height >= 28 &&
           view.bounds.size.height <= 56) {
-        view.backgroundColor =
-            (TKOn(@"appearance.adaptive") || coloursAccent ||
-             TKOn(@"appearance.bgAccent"))
-            ? [TKAppearanceAccent() colorWithAlphaComponent:
-                   TKOn(@"appearance.bgAccent") ? 0.38 : 0.24]
-            : [UIColor colorWithRed:0.03 green:0.05 blue:0.04 alpha:0.55];
+        // Beta 20: subtle translucent-dark pill (see geometry
+        // capsule), accent border only, white labels below.
+        view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.38];
         view.layer.cornerRadius = MAX(14, view.bounds.size.height / 2);
         view.layer.cornerCurve = kCACornerCurveContinuous;
         view.layer.borderWidth = 1;
-        view.layer.borderColor = coloursAccent
-            ? [TKAppearanceAccent() colorWithAlphaComponent:0.55].CGColor
-            : [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        view.layer.borderColor =
+            [TKAppearanceAccent() colorWithAlphaComponent:0.55].CGColor;
         view.clipsToBounds = NO;
+        TKWalk(view, 0, ^(UIView *sub) {
+          if ([sub isKindOfClass:UILabel.class]) {
+            UILabel *label = (UILabel *)sub;
+            if (!label.text.length) return;
+            TKStoreOnce(label, TKOrigTextKey, label.textColor);
+            BOOL selected = (label.font.fontDescriptor.symbolicTraits &
+                             UIFontDescriptorTraitBold) != 0;
+            label.textColor = selected ? UIColor.whiteColor
+                : [UIColor colorWithWhite:1 alpha:0.72];
+          }
+        });
       } else {
         NSArray *orig = objc_getAssociatedObject(view, TKOrigStyleKey);
         if (orig) {
@@ -4293,11 +4302,18 @@ void TKFeaturesApply(void) {
                                 @"PeopleYouMayKnow", @"FollowRecommend",
                                 @"UserRecommend"]))
       TKSetHiddenByTokify(view, hideSuggested);
-    // Translucent comment sheet. Beta 18: darkening/tinting the
-    // sheet without touching its text left black names/comments
-    // on a black sheet (Dieu's screenshot). Sheet-sized containers
-    // only; when we darken, every label in the sheet goes light
-    // (originals stored), and turning it off restores both.
+    // Translucent comment sheet. Beta 20 root cause (Dieu's beta 19
+    // screenshot): beta 18 darkened any sheet-sized Comment* view to
+    // near-black and whitened labels found in the same walk. On
+    // device the matched view could be a foreground dim/overlay
+    // sibling (background draws OVER the cells: text, avatars and
+    // images all dimmed) or the cells arrived after the walk, so
+    // black text sat on a black sheet. Never darken comments again:
+    // the sheet stays light (translucent white, or a pale accent
+    // wash with Backgrounds in accent), original text colours are
+    // restored, content alpha is repaired to 1, and only a view
+    // that provably CONTAINS the comment list is styled — a sibling
+    // overlay gets its original background back instead.
     if (TKClassContains(view, @[@"CommentSheet", @"CommentPanel",
                                 @"CommentContainer", @"CommentList",
                                 @"CommentsView", @"AWEComment",
@@ -4306,51 +4322,70 @@ void TKFeaturesApply(void) {
       CGRect sheetFrame = [view convertRect:view.bounds toView:window];
       BOOL sheetSized = sheetFrame.size.width > window.bounds.size.width * 0.8 &&
                         sheetFrame.size.height > windowHeight * 0.3;
-      if (sheetSized && (translucent || TKOn(@"appearance.bgAccent"))) {
+      if (sheetSized) {
+        __block NSInteger labelCount = 0;
+        __block BOOL hasList = NO;
+        TKWalk(view, 0, ^(UIView *sub) {
+          if ([sub isKindOfClass:UILabel.class] &&
+              ((UILabel *)sub).text.length) labelCount++;
+          if ([sub isKindOfClass:UIScrollView.class] ||
+              [sub isKindOfClass:UITableView.class] ||
+              [sub isKindOfClass:UICollectionView.class]) hasList = YES;
+        });
+        BOOL containsComments = hasList && labelCount >= 2;
         if (!objc_getAssociatedObject(view, TKOrigColorKey) && view.backgroundColor)
           objc_setAssociatedObject(view, TKOrigColorKey, view.backgroundColor,
                                    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        // Scrim: mostly-opaque dark so light text always reads,
-        // still slightly translucent over the video when asked.
-        view.backgroundColor = TKOn(@"appearance.bgAccent")
-            ? [[TKAppearanceAccent() colorWithAlphaComponent:1]
-                  colorWithAlphaComponent:translucent ? 0.88 : 0.94]
-            : [UIColor colorWithWhite:0.04 alpha:translucent ? 0.90 : 0.97];
-        TKWalk(view, 0, ^(UIView *sub) {
-          if ([sub isKindOfClass:UILabel.class]) {
-            UILabel *label = (UILabel *)sub;
-            if (!label.text.length) return;
-            TKStoreOnce(label, TKOrigTextKey, label.textColor);
-            BOOL primary = label.font.pointSize >= 13 ||
-                (label.font.fontDescriptor.symbolicTraits &
-                 UIFontDescriptorTraitBold);
-            label.textColor = primary
-                ? UIColor.whiteColor
-                : [UIColor colorWithWhite:1 alpha:0.72];
-          } else if ([sub isKindOfClass:UIButton.class]) {
-            UIButton *button = (UIButton *)sub;
-            if ([button titleForState:UIControlStateNormal].length) {
-              TKStoreOnce(button, TKOrigTitleKey,
-                  [button titleColorForState:UIControlStateNormal]);
-              [button setTitleColor:UIColor.whiteColor
-                           forState:UIControlStateNormal];
+        if (containsComments && (translucent || TKOn(@"appearance.bgAccent"))) {
+          if (TKOn(@"appearance.bgAccent")) {
+            // Pale accent wash: accent blended into white so black
+            // comment text always reads. Alpha < 1 only when the
+            // user asked for translucency.
+            CGFloat r = 0, g = 0, b = 0, a = 0;
+            [TKAppearanceAccent() getRed:&r green:&g blue:&b alpha:&a];
+            view.backgroundColor = [UIColor
+                colorWithRed:0.86 + r * 0.14 green:0.86 + g * 0.14
+                        blue:0.86 + b * 0.14
+                       alpha:translucent ? 0.94 : 1.0];
+          } else {
+            view.backgroundColor =
+                [UIColor colorWithWhite:1 alpha:0.92];
+          }
+        } else {
+          // Off, or not the real sheet (overlay sibling): restore.
+          UIColor *orig = objc_getAssociatedObject(view, TKOrigColorKey);
+          if (orig) view.backgroundColor = orig;
+        }
+        if (containsComments) {
+          // Repair content: alpha back to 1 (unless Tokify hid it),
+          // text/title colours back to TikTok originals (undoes
+          // beta 18 white-on-dark), dark descendant backgrounds
+          // stored by earlier betas restored.
+          TKWalk(view, 0, ^(UIView *sub) {
+            if (sub != view && sub.alpha < 1 &&
+                !objc_getAssociatedObject(sub, TKOrigAlphaKey) &&
+                ([sub isKindOfClass:UILabel.class] ||
+                 [sub isKindOfClass:UIImageView.class] ||
+                 [sub isKindOfClass:UIButton.class] ||
+                 [sub isKindOfClass:UITableViewCell.class] ||
+                 [sub isKindOfClass:UICollectionViewCell.class]))
+              sub.alpha = 1;
+            if ([sub isKindOfClass:UILabel.class]) {
+              UIColor *origText = TKStored((UILabel *)sub, TKOrigTextKey);
+              if (origText) ((UILabel *)sub).textColor = origText;
+            } else if ([sub isKindOfClass:UIButton.class]) {
+              UIColor *origTitle = TKStored((UIButton *)sub, TKOrigTitleKey);
+              if (origTitle)
+                [(UIButton *)sub setTitleColor:origTitle
+                                      forState:UIControlStateNormal];
             }
-          }
-        });
-      } else if (sheetSized) {
-        UIColor *orig = objc_getAssociatedObject(view, TKOrigColorKey);
-        if (orig) view.backgroundColor = orig;
-        TKWalk(view, 0, ^(UIView *sub) {
-          if ([sub isKindOfClass:UILabel.class]) {
-            UIColor *origText = TKStored((UILabel *)sub, TKOrigTextKey);
-            if (origText) ((UILabel *)sub).textColor = origText;
-          } else if ([sub isKindOfClass:UIButton.class]) {
-            UIColor *origTitle = TKStored((UIButton *)sub, TKOrigTitleKey);
-            if (origTitle)
-              [(UIButton *)sub setTitleColor:origTitle
-                                    forState:UIControlStateNormal];
-          }
-        });
+            if (sub != view) {
+              UIColor *origBg = objc_getAssociatedObject(sub, TKOrigColorKey);
+              if (origBg && [origBg isKindOfClass:UIColor.class])
+                sub.backgroundColor = origBg;
+            }
+          });
+        }
       }
     }
     // Rail buttons in accent (icon template + count label, restorable)
@@ -4370,11 +4405,32 @@ void TKFeaturesApply(void) {
       BOOL avatarLabel = TKLabelHas(
           (view.accessibilityLabel ?: @"").lowercaseString,
           @[@"profile picture", @"avatar"]);
-      BOOL avatarGeometry = iw >= 28 && iw <= 96 && ih >= 28 && ih <= 96 &&
-          fabs(iw - ih) < 8 &&
+      // Beta 20: geometry alone matched the Profile tab icon
+      // (bottom-right, near-square) and ringed it in accent.
+      // Tab-zone images are never avatars; geometry-only matches
+      // must be rail-avatar sized (>=36), and anything previously
+      // ringed in the tab zone gets its border/radius back.
+      BOOL inTabZone = frame.origin.y > windowHeight * 0.86 ||
+          TKAncestorClassContains(view, @[@"TabBar", @"Tabbar"]);
+      BOOL avatarGeometry = iw >= 36 && iw <= 96 && ih >= 36 && ih <= 96 &&
+          fabs(iw - ih) < 8 && !inTabZone &&
           (frame.origin.x > window.bounds.size.width * 0.72 ||
            frame.origin.y < windowHeight * 0.42);
-      if ((avatarClass || avatarLabel || avatarGeometry) && imageView.image)
+      if (inTabZone) {
+        NSArray *origBorder =
+            objc_getAssociatedObject(imageView, TKOrigBorderKey);
+        if (origBorder) {
+          imageView.layer.borderWidth = [origBorder[0] doubleValue];
+          imageView.layer.borderColor = origBorder[1] == NSNull.null
+              ? nil : (__bridge CGColorRef)origBorder[1];
+          NSNumber *origRadius =
+              objc_getAssociatedObject(imageView, TKOrigRadiusKey);
+          if (origRadius)
+            imageView.layer.cornerRadius = origRadius.doubleValue;
+          imageView.clipsToBounds = NO;
+        }
+      } else if ((avatarClass || avatarLabel || avatarGeometry) &&
+                 imageView.image)
         TKStyleAvatar(imageView);
     }
     // Pull-to-refresh
