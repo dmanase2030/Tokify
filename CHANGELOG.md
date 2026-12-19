@@ -4,6 +4,39 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.21
+
+- **Detection snapshot (Dieu's beta 19 Diagnostics)** — last apply ran
+  during launch sequencing before feed chrome existed, then menu-open
+  deferred everything, so rail/caption/top-tabs read 0 with the feed
+  on screen. Diagnostics now keeps the last FEED apply as its own
+  snapshot with time, plus last-apply screen. Re-apply on first
+  playing video and capped settle retries when an apply finds no
+  feed chrome. Rail detection no longer requires UIControl (48.1
+  rail is element-based); top-row count recorded even when not
+  hiding; captions style when a player is seen even if rail/top
+  detection misses. walkStyle counted in groups fired.
+- **Hide Shop reason** — toggle on, Shop still there, no reason.
+  Bottom bar on 48.1 is Home/Friends/+/Inbox/Profile; Shop is a
+  top-row entry hidden by the geometry pass. Bottom-tab path relaxed
+  (any non-selected tab, titles from tabBarItem/VC/tabBar items) and
+  every outcome records a Diagnostics reason with the tab titles.
+- **Feed-list probe** — 12 classes hooked, 0 lists seen. Hook cap
+  12 to 24 with feed-data-controller-like names first; Diagnostics
+  shows lists by class and models seen.
+- **Auto-scroll round 3** — crashed twice again after beta 17 guards.
+  The 1.5s crash-marker window blamed feedScroll for any death after
+  a video ended; marker now covers only the advance (+0.5s, clears
+  only if still ours), selector return type verified void, every
+  advance breadcrumbs its method, Diagnostics shows advance count
+  and last method. Offences reset on update as before.
+- **Font perf** — 2079 transforms: settings cached 1s in the setFont
+  hook, ancestor walks only when context settings are on, unique
+  labels counted.
+- **Settings card retry** — injected 0 with no retry (drawer had
+  one). Retries at 0.6s/1.6s; Diagnostics shows last Settings
+  screen seen.
+
 ## 1.0.0-beta.20
 
 - **Comments readable again** — beta 18 darkened any sheet-sized

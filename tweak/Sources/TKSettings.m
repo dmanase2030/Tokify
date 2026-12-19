@@ -3,7 +3,7 @@
 #import <math.h>
 #import <CoreText/CoreText.h>
 
-NSString *const TKVersion = @"1.0.0-beta.20";
+NSString *const TKVersion = @"1.0.0-beta.21";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -57,6 +57,16 @@ NSString *const TKVersion = @"1.0.0-beta.20";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.21": @[
+      @{@"icon": @"scope", @"title": @"Detection tells the truth",
+        @"description": @"Diagnostics now shows the last feed apply separately, so a launch-time snapshot no longer reads rail, caption and top tabs as zero. Tokify also re-applies when the first video plays and retries while the feed loads."},
+      @{@"icon": @"bag", @"title": @"Hide Shop explains itself",
+        @"description": @"Shop lives in the top row on this TikTok, not the bottom bar. Hide Shop now records exactly what it did in Diagnostics instead of silently skipping."},
+      @{@"icon": @"arrow.up.arrow.down", @"title": @"Auto-scroll, round three",
+        @"description": @"The crash marker only covers the advance itself now, so an unrelated crash after a video ends no longer blames auto-scroll and turns it off. Diagnostics names the advance method used."},
+      @{@"icon": @"textformat", @"title": @"Font, lighter",
+        @"description": @"Font settings are cached instead of read for every label, and Diagnostics counts unique labels styled."},
+    ],
     @"1.0.0-beta.20": @[
       @{@"icon": @"bubble.left.and.bubble.right", @"title": @"Comments readable again",
         @"description": @"The comment sheet stays light and slightly see-through, with TikTok's own text colours and full-opacity avatars and images. Tokify never darkens comments again."},
