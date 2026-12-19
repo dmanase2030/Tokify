@@ -135,7 +135,7 @@ NSString *const TKVersion = @"1.0.0-beta.19";
       @{@"icon": @"slider.horizontal.3", @"title": @"Settings, redone",
         @"description": @"Every menu screen rebuilt: sticky search, a Done button that is always there, and plainer words on all 111 settings."},
       @{@"icon": @"magnifyingglass", @"title": @"Search that stays put",
-        @"description": @"Search all 111 settings from the top bar. The keyboard and your place stay while you type."},
+        @"description": @"Search all 112 settings from the top bar. The keyboard and your place stay while you type."},
       @{@"icon": @"paintpalette", @"title": @"Flat, in every theme",
         @"description": @"No glow or gradients. Mint, Larpz Pink, Midnight, Sunset, Mono and custom accents all stay readable."},
       @{@"icon": @"stethoscope", @"title": @"Status up front",
@@ -245,7 +245,7 @@ NSString *const TKVersion = @"1.0.0-beta.19";
   static NSDictionary<NSString *, id> *defaultsMap;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, id> *map = [NSMutableDictionary dictionary];
     for (NSDictionary *section in TKData.sections)
       for (NSDictionary *row in section[@"rows"]) {
         NSString *full = [NSString stringWithFormat:@"%@.%@",
@@ -453,7 +453,8 @@ NSString *const TKVersion = @"1.0.0-beta.19";
       [fm createDirectoryAtPath:cacheDir withIntermediateDirectories:YES
                      attributes:nil error:nil];
       for (NSString *dir in dirs) {
-        for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+        for (NSString *entry in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+          NSString *file = entry;
           NSString *path = [dir stringByAppendingPathComponent:file];
           if ([file hasSuffix:@".ttf.b64"] || [file hasSuffix:@".otf.b64"]) {
             NSString *decoded = [cacheDir stringByAppendingPathComponent:
@@ -498,7 +499,8 @@ NSString *const TKVersion = @"1.0.0-beta.19";
 }
 // family -> [regularPS, boldPS] from the files actually on disk.
 + (NSDictionary<NSString *, NSArray<NSString *> *> *)customFontMap {
-  NSMutableDictionary *map = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *map =
+      [NSMutableDictionary dictionary];
   NSFileManager *fm = NSFileManager.defaultManager;
   for (NSString *file in [fm contentsOfDirectoryAtPath:
            TKSettings.customFontDirectory error:nil]) {
@@ -516,14 +518,15 @@ NSString *const TKVersion = @"1.0.0-beta.19";
           desc, kCTFontFamilyNameAttribute));
       NSString *ps = CFBridgingRelease(CTFontDescriptorCopyAttribute(
           desc, kCTFontNameAttribute));
-      NSNumber *traits = CFBridgingRelease(CTFontDescriptorCopyAttribute(
+      NSDictionary *traits = CFBridgingRelease(CTFontDescriptorCopyAttribute(
           desc, kCTFontTraitsAttribute));
-      BOOL bold = [traits isKindOfClass:NSDictionary.class] &&
-          ([(NSDictionary *)traits[(NSString *)kCTFontSymbolicTrait]
-              unsignedIntValue] & kCTFontTraitBold);
+      NSNumber *symbolic = [traits isKindOfClass:NSDictionary.class]
+          ? traits[(NSString *)kCTFontSymbolicTrait] : nil;
+      BOOL bold = [symbolic isKindOfClass:NSNumber.class] &&
+          (symbolic.unsignedIntValue & kCTFontTraitBold);
       if (!family.length || !ps.length) continue;
-      NSMutableArray *pair = map[family] ?: [NSMutableArray arrayWithObjects:
-          @"", @"", nil];
+      NSMutableArray<NSString *> *pair = map[family] ?:
+          [NSMutableArray arrayWithObjects:@"", @"", nil];
       pair[bold ? 1 : 0] = ps;
       if (!pair[0].length) pair[0] = ps;
       if (!pair[1].length) pair[1] = ps;
