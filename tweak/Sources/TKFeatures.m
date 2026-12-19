@@ -38,7 +38,7 @@ static void TKGuarded(NSString *step, void (^work)(void)) {
 }
 static NSString *TKPick(NSString *key) { return [TKSettings.shared stringForKey:key]; }
 
-// Beta 15 crash forensics: a persisted ring of the last 20 significant
+// Beta 15 crash forensics: a persisted ring of the last 40 significant
 // events (launch, stage, menu, settings change, apply, background).
 // Written only on those events, never per scroll/frame, capped and
 // @try-guarded so forensics can never be the crash. After a crash the
@@ -66,7 +66,7 @@ static void TKCrumb(NSString *event) {
       fmt.dateFormat = @"HH:mm:ss";
       [TKBreadcrumbs addObject:[NSString stringWithFormat:@"%@ %@",
           [fmt stringFromDate:NSDate.date], event]];
-      while (TKBreadcrumbs.count > 20)
+      while (TKBreadcrumbs.count > 40)
         [TKBreadcrumbs removeObjectAtIndex:0];
       [[TKBreadcrumbs componentsJoinedByString:@"\n"]
           writeToFile:TKBreadcrumbPath() atomically:YES
@@ -313,16 +313,17 @@ static void TKApplyGroup(NSString *group, void (^work)(void)) {
     TKCrumb([NSString stringWithFormat:@"group %@ done", group]);
 }
 
-// Crash-loop safe mode (beta 5 crash round 2): @try/@catch cannot catch
-// EXC_BAD_ACCESS, stack overflow or UIKit inconsistency aborts, so a
-// launch that dies inside the launch window must not repeat the same
-// work next time. First didBecomeActive arms a persisted flag; 15s of
-// stable runtime (or a clean resign-active) clears it. A launch that
-// finds the flag still set from <10 minutes ago pauses all hierarchy
-// work, tab surgery, gestures, overlay and reminder for that launch —
-// Settings/drawer entries + open gesture only, so settings stay
-// reachable. Surviving
-// that launch clears the flag, so safe mode never persists.
+// Crash-loop safe mode (beta 5, redone beta 22): @try/@catch cannot
+// catch EXC_BAD_ACCESS, stack overflow or UIKit inconsistency
+// aborts, so a launch that dies inside the launch window must not
+// repeat the same work next time. Beta 22: the persisted flag is
+// checked and armed in the constructor BEFORE any hook installs
+// (beta 21 armed it on didBecomeActive, after ctor hook installs,
+// so a splash crash never triggered safe mode — Dieu: "not even
+// safe mode"). A launch that finds the flag set installs nothing
+// except menu-entry hooks/gestures. 15s stable after first active
+// (or a clean resign/background) clears it, so safe mode never
+// persists past one surviving launch.
 static BOOL TKSafeMode;
 static BOOL TKSafeModeAnnounced;
 BOOL TKFeaturesSafeMode(void) { return TKSafeMode; }
@@ -464,31 +465,45 @@ static void TKLaunchFlagClear(NSString *why) {
   [defaults synchronize];
   NSLog(@"[Tokify] launch flag cleared (%@)", why);
 }
-static void TKLaunchFlagArm(void) {
+// Beta 22: checked and armed in the CONSTRUCTOR, before any hook,
+// font or settings work. Beta 21 armed this on first didBecomeActive
+// — after every hook was already installed in the ctor — so a splash
+// crash (Dieu's beta 21 video, ~2s) never armed it, safe mode never
+// triggered, and every relaunch repeated the crash. Now: a launch
+// that finds the flag set installs NOTHING except menu-entry hooks;
+// every launch arms it first, so any death before the stable clear
+// is caught next time.
+static void TKLaunchFlagCheckAndArm(void) {
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
   NSTimeInterval now = NSDate.date.timeIntervalSince1970;
   BOOL wasArmed = [defaults boolForKey:@"tokify.launch.inProgress"];
-  NSTimeInterval armedAt =
-      [defaults doubleForKey:@"tokify.launch.timestamp"];
-  if (wasArmed && armedAt > 0 && TKRecoveredGroup) {
-    // The crash is already isolated to one quarantined group; whole
-    // safe mode on top paused everything else (beta 16 fix).
-    NSLog(@"[Tokify] previous launch died in group %@; quarantine "
-          @"only, no safe mode", TKRecoveredGroup);
-    TKCrumb(@"quarantine only, no safe mode");
-  } else if (wasArmed && armedAt > 0) {
+  if (wasArmed) {
     TKSafeMode = YES;
     TKUpdatePaused = NO; // never stack update pause on safe mode
-    NSLog(@"[Tokify] SAFE MODE: previous launch died %.0fs in, "
-          @"features paused this launch", now - armedAt);
+    NSLog(@"[Tokify] SAFE MODE: previous launch died before stable "
+          @"clear; installing menu entry only");
     TKCrumb(@"safe mode entered (previous launch died)");
+  }
+  // First launch of a new version: extra-cautious delays, decided
+  // from one cheap defaults read. TKDetectUpdateLaunch (deferred)
+  // does the bookkeeping later.
+  NSString *last = [defaults stringForKey:@"tokify.lastVersion"];
+  if (![last isEqualToString:TKVersion]) {
+    TKUpdateLaunch = YES;
+    if (!TKSafeMode) TKUpdatePaused = YES;
   }
   [defaults setBool:YES forKey:@"tokify.launch.inProgress"];
   [defaults setDouble:now forKey:@"tokify.launch.timestamp"];
   [defaults synchronize];
+  TKCrumb([NSString stringWithFormat:
+      @"launch flag armed (safe mode %@, update %@)",
+      TKSafeMode ? @"ON" : @"off", TKUpdateLaunch ? @"yes" : @"no"]);
+}
+static void TKLaunchFlagScheduleStableClear(void) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
       (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     TKLaunchFlagClear(@"15s stable");
+    TKCrumb(@"launch stable, flag cleared");
   });
 }
 
@@ -1114,16 +1129,26 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
 @end
 @implementation NSObject (TKFeedFilter)
 - (void)tk_setAwemeList:(id)list {
+  // Beta 22: this sits on TikTok's launch feed pipeline. Anything
+  // that is not a plain array, and safe mode, pass straight through;
+  // the probe itself is exception-guarded so forensics can never be
+  // the crash.
+  if (TKSafeMode || ![list isKindOfClass:NSArray.class]) {
+    [self tk_setAwemeList:list];
+    return;
+  }
   TKFeedListsSeen++;
   // Beta 21 probe: which hooked class actually receives lists on
   // TikTok 48.1 (beta 19: 12 classes hooked, 0 lists seen).
-  @synchronized (TKLearnLock()) {
-    if (!TKFeedListByClass)
-      TKFeedListByClass = [NSMutableDictionary dictionary];
-    NSString *cls = NSStringFromClass(self.class);
-    TKFeedListByClass[cls] = @(TKFeedListByClass[cls].integerValue + 1);
-  }
-  if (TKSafeMode) { [self tk_setAwemeList:list]; return; }
+  @try {
+    @synchronized (TKLearnLock()) {
+      if (!TKFeedListByClass)
+        TKFeedListByClass = [NSMutableDictionary dictionary];
+      NSString *cls = NSStringFromClass(self.class);
+      NSNumber *seen = TKFeedListByClass[cls];
+      TKFeedListByClass[cls] = @(seen.integerValue + 1);
+    }
+  } @catch (NSException *e) { /* probe only */ }
   id filtered = list;
   @try { filtered = TKFilterAwemeList(list); }
   @catch (NSException *e) {
@@ -5384,7 +5409,7 @@ NSString *TKFeaturesDiagnostics(void) {
            sortedArrayUsingSelector:@selector(compare:)])
     [out appendFormat:@"  %@: %ld\n", group,
         (long)TKGroupSkipped[group].integerValue];
-  [out appendString:@"Breadcrumbs (last 20, oldest first):\n"];
+  [out appendString:@"Breadcrumbs (last 40, oldest first):\n"];
   NSString *crumbs = [NSString stringWithContentsOfFile:TKBreadcrumbPath()
       encoding:NSUTF8StringEncoding error:nil];
   if (crumbs.length) {
@@ -5424,218 +5449,376 @@ NSString *TKFeaturesDiagnostics(void) {
 @end
 
 // ------------------------------------------------------------------ install
+//
+// Beta 22 launch-crash fix. Dieu's beta 21 video: splash ~2s, back
+// to App Library, and safe mode did not rescue it. Root cause, line
+// by line: TKFeaturesInstall ran EVERYTHING synchronously in the
+// constructor — font registration (file decode + CoreText), crash
+// recovery, update detection, 19 core swizzles, beta 21's feed scan
+// (an NSMutableArray retaining EVERY runtime class, NSStringFromClass
+// twice per class, up to 24 setAwemeList: hooks including generic
+// data controllers), reference hooks — and the safe-mode launch
+// flag was only armed later, on first didBecomeActive. A death in
+// the ctor therefore (a) repeated identically every launch and
+// (b) never armed safe mode.
+//
+// Beta 22: the ctor does three cheap things only — breadcrumb,
+// check+arm the launch flag (safe mode decided here), register
+// lifecycle observers. ALL hook installs are deferred to staged
+// launch after first didBecomeActive: menu-entry hooks first, core
+// hooks at +3s (+6s on update launches), fonts/feed-scan/reference
+// hooks 2s after that. If the previous launch died, safe mode
+// installs NOTHING except menu-entry hooks/gestures. Every step
+// breadcrumbs, so Diagnostics names exactly where a launch died.
+
+static BOOL TKMenuHooksDone;
+static BOOL TKCoreHooksDone;
+static BOOL TKDeferredDone;
+
+static void TKInstallMenuEntryHooks(void) {
+  if (TKMenuHooksDone) return;
+  TKMenuHooksDone = YES;
+  TKCrumb(@"install menu-entry hooks start");
+  TKGuarded(@"menuEntryHooks", ^{
+    // Settings card / side-drawer injection + shake opener. These
+    // are the only hooks safe mode ever installs.
+    TKSwizzle(UIViewController.class, @selector(viewDidAppear:),
+              @selector(tk_viewDidAppear:), NO);
+    TKSwizzle(UIWindow.class, @selector(motionEnded:withEvent:),
+              @selector(tk_motionEnded:withEvent:), NO);
+  });
+  TKCrumb(@"install menu-entry hooks done");
+}
+
+static void TKInstallCoreHooks(void) {
+  if (TKCoreHooksDone) return;
+  TKCoreHooksDone = YES;
+  TKCrumb(@"install core hooks start");
+  TKGuarded(@"coreHooks", ^{
+    TKSwizzle(AVPlayer.class, @selector(play), @selector(tk_play), NO);
+    TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
+    TKSwizzle(UILabel.class, @selector(setText:), @selector(tk_setText:), NO);
+    TKSwizzle(UILabel.class, @selector(setFont:), @selector(tk_setFont:), NO);
+    TKSwizzle(UIControl.class, @selector(sendActionsForControlEvents:),
+              @selector(tk_sendActionsForControlEvents:), NO);
+    TKSwizzle(UIViewController.class,
+              @selector(presentViewController:animated:completion:),
+              @selector(tk_presentViewController:animated:completion:), NO);
+    TKSwizzle(UIImpactFeedbackGenerator.class, @selector(impactOccurred),
+              @selector(tk_impactOccurred), NO);
+    TKSwizzle(UINotificationFeedbackGenerator.class,
+              @selector(notificationOccurred:),
+              @selector(tk_notificationOccurred:), NO);
+    TKSwizzle(UISelectionFeedbackGenerator.class, @selector(selectionChanged),
+              @selector(tk_selectionChanged), NO);
+    TKSwizzle(UIView.class, @selector(animateWithDuration:animations:),
+              @selector(tk_animateWithDuration:animations:), YES);
+    TKSwizzle(UIView.class, @selector(animateWithDuration:animations:completion:),
+              @selector(tk_animateWithDuration:animations:completion:), YES);
+    TKSwizzle(CADisplayLink.class, @selector(displayLinkWithTarget:selector:),
+              @selector(tk_displayLinkWithTarget:selector:), YES);
+    TKSwizzle(UITextView.class, @selector(becomeFirstResponder),
+              @selector(tk_becomeFirstResponder), NO);
+    TKSwizzle(UITextField.class, @selector(becomeFirstResponder),
+              @selector(tk_becomeFirstResponder), NO);
+    TKSwizzle(UITableViewCell.class, @selector(didMoveToWindow),
+              @selector(tk_didMoveToWindow), NO);
+    TKSwizzle(UICollectionViewCell.class, @selector(didMoveToWindow),
+              @selector(tk_didMoveToWindow), NO);
+    TKSwizzle(UIScrollView.class, @selector(setContentOffset:),
+              @selector(tk_setContentOffset:), NO);
+  });
+  TKCrumb(@"install core hooks done");
+}
+
+static void TKInstallFeedHooks(void) {
+  TKCrumb(@"install feed hooks start");
+  TKGuarded(@"feedHooks", ^{
+    // Feed response models. Facts (selector name) only; the
+    // implementation is Tokify's own. Beta 22 lean scan: C-string
+    // name matching, no per-class NSString allocation, only
+    // candidate classes are collected (beta 21 retained every
+    // runtime class in an array inside the ctor), priority names
+    // first, cap 16, generic DataController names no longer count
+    // as priority on their own.
+    unsigned int classCount = 0;
+    Class *classes = objc_copyClassList(&classCount);
+    if (!classes) {
+      TKCrumb(@"install feed hooks done (no class list)");
+      return;
+    }
+    NSMutableArray *priority = [NSMutableArray array];
+    NSMutableArray *rest = [NSMutableArray array];
+    for (unsigned int i = 0; i < classCount; i++) {
+      const char *name = class_getName(classes[i]);
+      if (!name || strncmp(name, "TK", 2) == 0) continue;
+      BOOL feedish = strstr(name, "Feed") || strstr(name, "Aweme");
+      if (!feedish && !strstr(name, "Response")) continue;
+      BOOL prio = strstr(name, "AwemeList") ||
+                  strstr(name, "FeedData") ||
+                  strstr(name, "FeedList");
+      [(prio ? priority : rest) addObject:(id)classes[i]];
+    }
+    free(classes);
+    NSInteger hooked = 0;
+    NSMutableArray *hookedClasses = [NSMutableArray array];
+    for (NSArray *bucket in @[priority, rest]) {
+      for (id clsObj in bucket) {
+        if (hooked >= 16) break;
+        Class cls = (Class)clsObj;
+        Method m = class_getInstanceMethod(cls, @selector(setAwemeList:));
+        if (!m) continue;
+        // Only where the class itself defines it (not inherited
+        // from a hooked superclass, which would double-filter).
+        Class superCls = class_getSuperclass(cls);
+        if (superCls &&
+            class_getInstanceMethod(superCls, @selector(setAwemeList:)) &&
+            method_getImplementation(class_getInstanceMethod(
+                superCls, @selector(setAwemeList:))) ==
+                method_getImplementation(m))
+          continue;
+        char argType[16] = {0};
+        if (method_getNumberOfArguments(m) == 3)
+          method_getArgumentType(m, 2, argType, sizeof(argType));
+        const char *t = argType;
+        while (*t && strchr("ronNRV", *t)) t++;
+        // Never hook a subclass of a hooked class: super calls
+        // would recurse through the tk_ selector (beta 15 audit).
+        BOOL subclassOfHooked = NO;
+        for (Class c = class_getSuperclass(cls); c;
+             c = class_getSuperclass(c))
+          if ([hookedClasses containsObject:(id)c]) {
+            subclassOfHooked = YES; break;
+          }
+        if (!subclassOfHooked && *t == '@' &&
+            TKSwizzle(cls, @selector(setAwemeList:),
+                      @selector(tk_setAwemeList:), NO)) {
+          hooked++;
+          [hookedClasses addObject:(id)cls];
+        }
+      }
+      if (hooked >= 16) break;
+    }
+    NSLog(@"[Tokify] feed hooks installed on %ld classes", (long)hooked);
+    TKLogHook([NSString stringWithFormat:@"feed classes hooked: %ld",
+               (long)hooked]);
+    TKCrumb([NSString stringWithFormat:
+        @"install feed hooks done (%ld hooked)", (long)hooked]);
+  });
+  // Beta 15: AVPlayer-subclass scan REMOVED. Hooking a subclass
+  // override whose super is also hooked recurses forever when the
+  // subclass calls [super play] (stack overflow). Base-class hook
+  // + periodic observer is enough.
+}
+
+static void TKInstallReferenceHooks(void) {
+  TKCrumb(@"install reference hooks start");
+  TKGuarded(@"referenceHooks", ^{
+    Class aweme = NSClassFromString(@"AWEAwemeModel");
+    if (aweme)
+      TKSwizzle(aweme, @selector(initWithDictionary:error:),
+                @selector(tk_initWithDictionary:error:), NO);
+    else
+      TKLogHook(@"SKIP no class AWEAwemeModel");
+    Class playerCtl = NSClassFromString(@"AWEPlayVideoPlayerController");
+    if (playerCtl)
+      TKSwizzle(playerCtl, @selector(playerWillLoopPlaying:),
+                @selector(tk_playerWillLoopPlaying:), NO);
+    else
+      TKLogHook(@"SKIP no class AWEPlayVideoPlayerController");
+    // Probe-only: interaction container hide mechanism. Logged,
+    // not called — exceptArray semantics are unverified on 48.x.
+    Class interaction = NSClassFromString(
+        @"TTKFeedInteractionLegacyMainContainerElement");
+    TKLogHook([NSString stringWithFormat:
+        @"probe TTKFeedInteractionLegacyMainContainerElement: %@",
+        interaction ? @"present" : @"absent"]);
+    Class tabControl = NSClassFromString(@"TikTokFeedTabControl");
+    TKLogHook([NSString stringWithFormat:
+        @"probe TikTokFeedTabControl: %@",
+        tabControl ? @"present" : @"absent"]);
+    Class liveEntrance = NSClassFromString(@"AWELiveFeedEntranceView");
+    TKLogHook([NSString stringWithFormat:
+        @"probe AWELiveFeedEntranceView: %@",
+        liveEntrance ? @"present" : @"absent"]);
+    Class bdImage = NSClassFromString(@"BDImageView");
+    TKLogHook([NSString stringWithFormat:@"probe BDImageView: %@",
+        bdImage ? @"present" : @"absent"]);
+  });
+  TKCrumb(@"install reference hooks done");
+}
+
+static void TKRegisterFeatureObservers(void) {
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+                  object:nil queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+    TKVideoEnded(note.object);
+  }];
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:@"tokify.settingsChanged"
+                  object:nil queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+    TKCrumb(@"settings changed");
+    // Speed memory: only a deliberate global-speed change while a
+    // creator is on screen is remembered for that creator.
+    NSString *globalSpeed = TKPick(@"playback.speed");
+    if (TKLastGlobalSpeed &&
+        ![globalSpeed isEqualToString:TKLastGlobalSpeed] &&
+        TKOn(@"playback.speedMemory")) {
+      TKRefreshCurrentVideo();
+      if (TKCurrentAuthor.length && [globalSpeed floatValue] > 0)
+        [TKSettings.shared rememberSpeed:[globalSpeed floatValue]
+                             forCreator:TKCurrentAuthor];
+    }
+    TKLastGlobalSpeed = globalSpeed;
+    AVPlayer *player = TKCurrentPlayer;
+    if (player && player.rate > 0) player.rate = TKDesiredRate();
+    TKGuarded(@"settingsChanged", ^{
+      // Cheap, safe while the menu is open: progress + screenshot exit.
+      if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
+        TKSetScreenshotMode(NO);
+      TKUpdateProgress();
+      // Everything hierarchy-touching is debounced and, while the
+      // menu is presented, deferred to menu close (beta 9). Rapid
+      // toggles and presets coalesce into a single apply.
+      if (!TKSafeMode && TKStage >= 4 && !TKMenuPresented) {
+        TKApplyGroup(@"reminder", ^{ TKApplyUploadReminder(YES); });
+        TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
+        TKMarkerClear();
+      }
+      TKFeaturesScheduleApply();
+    });
+  }];
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:@"tokify.startScreenshot"
+                  object:nil queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+    TKSetScreenshotMode(YES);
+  }];
+}
+
+// Everything heavy, staged after first didBecomeActive. Never runs
+// in safe mode.
+static void TKDeferredInstall(void) {
+  if (TKDeferredDone || TKSafeMode) return;
+  TKDeferredDone = YES;
+  TKCrumb(@"deferred install start");
+  TKGuarded(@"applyCrashRecovery", ^{ TKRecoverFromApplyCrash(); });
+  TKCrumb(@"deferred recovery done");
+  TKGuarded(@"detectUpdate", ^{ TKDetectUpdateLaunch(); });
+  TKCrumb(@"deferred update check done");
+  TKExactCounts = [NSMutableDictionary dictionary];
+  TKAmbiguousCounts = [NSMutableSet set];
+  TKDateByKey = [NSMutableDictionary dictionary];
+  TKAmbiguousDates = [NSMutableSet set];
+  TKLastGlobalSpeed = TKPick(@"playback.speed");
+  TKInstallMenuEntryHooks();
+  TKInstallCoreHooks();
+  TKGuarded(@"featureObservers", ^{ TKRegisterFeatureObservers(); });
+  TKCrumb(@"deferred observers done");
+  // Fonts, feed scan and reference hooks last, 2s later still:
+  // file decode + CoreText and the runtime class scan are the
+  // heaviest install work and the feed does not need them in the
+  // first seconds. Font registration is also on-demand from the
+  // menu/font hook, so nothing breaks if this has not run yet.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (TKSafeMode) return;
+    TKCrumb(@"deferred fonts start");
+    TKGuarded(@"registerFonts", ^{ [TKSettings registerBundledFonts]; });
+    TKCrumb(@"deferred fonts done");
+    TKInstallFeedHooks();
+    TKInstallReferenceHooks();
+    TKCrumb(@"deferred install done");
+  });
+}
+
+static void TKFirstActive(void) {
+  TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
+  NSLog(@"[Tokify] didBecomeActive (first)");
+  TKCrumb(@"first active");
+  TKLaunchFlagScheduleStableClear();
+  if (TKSafeMode) {
+    TKLaunchSequencing = NO;
+    NSLog(@"[Tokify] safe mode: menu entry only, no feature hooks");
+    TKCrumb(@"safe mode: menu entry only");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      TKInstallMenuEntryHooks();
+    });
+    return;
+  }
+  TKGuarded(@"statsStart", ^{ [TKSettings.shared statsSessionStarted]; });
+  // All hook installs staged after active: +3s normally, +6s on
+  // the first launch of an update. Nothing Tokify installs can
+  // take the splash down.
+  NSTimeInterval hookDelay = TKUpdateLaunch ? 6 : 3;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(hookDelay * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      ^{ TKDeferredInstall(); });
+  // Beta 11 watchdog: whatever the gate combination, stages must
+  // complete. 15s after first active, if still staging and not in
+  // safe mode, clear any update pause and finish staging. Menu
+  // open/close normally beats this; it exists so apply can never
+  // sit blocked for a whole session.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (TKSafeMode || TKStage >= 4) return;
+    NSLog(@"[Tokify] watchdog: finishing stages (was %ld, "
+          @"updatePaused %@)", (long)TKStage,
+          TKUpdatePaused ? @"yes" : @"no");
+    TKUpdatePaused = NO;
+    TKAdvanceStage(2);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+        ^{ TKAdvanceStage(3); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+        ^{ TKAdvanceStage(4); });
+  });
+  // Staged launch: no hierarchy mutation in the first seconds;
+  // update launches stretch further and pause for menu/30s.
+  NSTimeInterval base = TKUpdateLaunch ? 12 : 5;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)(base * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      ^{ TKAdvanceStage(2); });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)((base + 3) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      ^{ TKAdvanceStage(3); });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+      (int64_t)((base + 6) * NSEC_PER_SEC)), dispatch_get_main_queue(),
+      ^{ TKAdvanceStage(4); });
+}
 
 void TKFeaturesInstall(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    NSLog(@"[Tokify] installing features");
-    TKCrumb([NSString stringWithFormat:@"launch %@ install", TKVersion]);
-    TKGuarded(@"registerFonts", ^{ [TKSettings registerBundledFonts]; });
-    TKGuarded(@"applyCrashRecovery", ^{ TKRecoverFromApplyCrash(); });
-    TKGuarded(@"detectUpdate", ^{ TKDetectUpdateLaunch(); });
-    TKExactCounts = [NSMutableDictionary dictionary];
-    TKAmbiguousCounts = [NSMutableSet set];
-    TKDateByKey = [NSMutableDictionary dictionary];
-    TKAmbiguousDates = [NSMutableSet set];
-    TKLastGlobalSpeed = TKPick(@"playback.speed");
-
-    TKGuarded(@"swizzles", ^{
-      TKSwizzle(AVPlayer.class, @selector(play), @selector(tk_play), NO);
-      TKSwizzle(AVPlayer.class, @selector(setRate:), @selector(tk_setRate:), NO);
-      TKSwizzle(UILabel.class, @selector(setText:), @selector(tk_setText:), NO);
-      TKSwizzle(UILabel.class, @selector(setFont:), @selector(tk_setFont:), NO);
-      TKSwizzle(UIControl.class, @selector(sendActionsForControlEvents:),
-                @selector(tk_sendActionsForControlEvents:), NO);
-      TKSwizzle(UIViewController.class,
-                @selector(presentViewController:animated:completion:),
-                @selector(tk_presentViewController:animated:completion:), NO);
-      TKSwizzle(UIViewController.class, @selector(viewDidAppear:),
-                @selector(tk_viewDidAppear:), NO);
-      TKSwizzle(UIImpactFeedbackGenerator.class, @selector(impactOccurred),
-                @selector(tk_impactOccurred), NO);
-      TKSwizzle(UINotificationFeedbackGenerator.class,
-                @selector(notificationOccurred:),
-                @selector(tk_notificationOccurred:), NO);
-      TKSwizzle(UISelectionFeedbackGenerator.class, @selector(selectionChanged),
-                @selector(tk_selectionChanged), NO);
-      TKSwizzle(UIView.class, @selector(animateWithDuration:animations:),
-                @selector(tk_animateWithDuration:animations:), YES);
-      TKSwizzle(UIView.class, @selector(animateWithDuration:animations:completion:),
-                @selector(tk_animateWithDuration:animations:completion:), YES);
-      TKSwizzle(CADisplayLink.class, @selector(displayLinkWithTarget:selector:),
-                @selector(tk_displayLinkWithTarget:selector:), YES);
-      TKSwizzle(UITextView.class, @selector(becomeFirstResponder),
-                @selector(tk_becomeFirstResponder), NO);
-      TKSwizzle(UITextField.class, @selector(becomeFirstResponder),
-                @selector(tk_becomeFirstResponder), NO);
-      TKSwizzle(UITableViewCell.class, @selector(didMoveToWindow),
-                @selector(tk_didMoveToWindow), NO);
-      TKSwizzle(UICollectionViewCell.class, @selector(didMoveToWindow),
-                @selector(tk_didMoveToWindow), NO);
-      TKSwizzle(UIScrollView.class, @selector(setContentOffset:),
-                @selector(tk_setContentOffset:), NO);
-      TKSwizzle(UIWindow.class, @selector(motionEnded:withEvent:),
-                @selector(tk_motionEnded:withEvent:), NO);
-
-      // Feed response models. Beta 11: instead of guessing class
-      // names, scan the runtime for classes that actually implement
-      // setAwemeList: with one object argument and look feed-related.
-      // Facts (selector name) only; implementation is Tokify's own.
-      {
-        unsigned int classCount = 0;
-        Class *classes = objc_copyClassList(&classCount);
-        NSInteger hooked = 0;
-        NSMutableArray *hookedClasses = [NSMutableArray array];
-        // Beta 21: cap was 12 in arbitrary runtime order and the 12
-        // hooked were response models that never receive the feed
-        // list (0 lists seen). Two passes: feed-data-controller-like
-        // names first, then the rest, cap 24.
-        NSMutableArray<Class> *ordered = [NSMutableArray array];
-        for (int pass = 0; pass < 2; pass++)
-          for (unsigned int i = 0; i < classCount; i++) {
-            NSString *n = NSStringFromClass(classes[i]);
-            BOOL priority = [n containsString:@"FeedData"] ||
-                [n containsString:@"DataController"] ||
-                [n containsString:@"AwemeList"] ||
-                [n containsString:@"FeedList"];
-            if ((pass == 0) == priority)
-              [ordered addObject:(id)classes[i]];
-          }
-        for (Class clsObj in ordered) {
-          if (hooked >= 24) break;
-          Class cls = clsObj;
-          NSString *name = NSStringFromClass(cls);
-          if (![name containsString:@"Feed"] &&
-              ![name containsString:@"Aweme"] &&
-              ![name containsString:@"Response"]) continue;
-          if ([name hasPrefix:@"TK"]) continue;
-          Method m = class_getInstanceMethod(cls, @selector(setAwemeList:));
-          if (!m) continue;
-          // Only where the class itself defines it (not inherited
-          // from a hooked superclass, which would double-filter).
-          Class superCls = class_getSuperclass(cls);
-          if (superCls &&
-              class_getInstanceMethod(superCls, @selector(setAwemeList:)) &&
-              method_getImplementation(class_getInstanceMethod(
-                  superCls, @selector(setAwemeList:))) ==
-                  method_getImplementation(m))
-            continue;
-          char argType[16] = {0};
-          if (method_getNumberOfArguments(m) == 3)
-            method_getArgumentType(m, 2, argType, sizeof(argType));
-          const char *t = argType;
-          while (*t && strchr("ronNRV", *t)) t++;
-          // Never hook a subclass of a hooked class: super calls
-          // would recurse through the tk_ selector (beta 15 audit).
-          BOOL subclassOfHooked = NO;
-          for (Class c = class_getSuperclass(cls); c;
-               c = class_getSuperclass(c))
-            if ([hookedClasses containsObject:(id)c]) {
-              subclassOfHooked = YES; break;
-            }
-          if (!subclassOfHooked && *t == '@' &&
-              TKSwizzle(cls, @selector(setAwemeList:),
-                        @selector(tk_setAwemeList:), NO)) {
-            hooked++;
-            [hookedClasses addObject:(id)cls];
-          }
-        }
-        if (classes) free(classes);
-        NSLog(@"[Tokify] feed hooks installed on %ld classes", (long)hooked);
-        TKLogHook([NSString stringWithFormat:@"feed classes hooked: %ld",
-                   (long)hooked]);
-      }
-      // Beta 15: AVPlayer-subclass scan REMOVED. Hooking a subclass
-      // override whose super is also hooked recurses forever when the
-      // subclass calls [super play] (stack overflow). Base-class hook
-      // + periodic observer is enough.
-    });
-
-    TKGuarded(@"referenceHooks", ^{
-      Class aweme = NSClassFromString(@"AWEAwemeModel");
-      if (aweme)
-        TKSwizzle(aweme, @selector(initWithDictionary:error:),
-                  @selector(tk_initWithDictionary:error:), NO);
-      else
-        TKLogHook(@"SKIP no class AWEAwemeModel");
-      Class playerCtl = NSClassFromString(@"AWEPlayVideoPlayerController");
-      if (playerCtl)
-        TKSwizzle(playerCtl, @selector(playerWillLoopPlaying:),
-                  @selector(tk_playerWillLoopPlaying:), NO);
-      else
-        TKLogHook(@"SKIP no class AWEPlayVideoPlayerController");
-      // Probe-only: interaction container hide mechanism. Logged,
-      // not called — exceptArray semantics are unverified on 48.x.
-      Class interaction = NSClassFromString(
-          @"TTKFeedInteractionLegacyMainContainerElement");
-      TKLogHook([NSString stringWithFormat:
-          @"probe TTKFeedInteractionLegacyMainContainerElement: %@",
-          interaction ? @"present" : @"absent"]);
-      Class tabControl = NSClassFromString(@"TikTokFeedTabControl");
-      TKLogHook([NSString stringWithFormat:
-          @"probe TikTokFeedTabControl: %@",
-          tabControl ? @"present" : @"absent"]);
-      Class liveEntrance = NSClassFromString(@"AWELiveFeedEntranceView");
-      TKLogHook([NSString stringWithFormat:
-          @"probe AWELiveFeedEntranceView: %@",
-          liveEntrance ? @"present" : @"absent"]);
-      Class bdImage = NSClassFromString(@"BDImageView");
-      TKLogHook([NSString stringWithFormat:@"probe BDImageView: %@",
-          bdImage ? @"present" : @"absent"]);
-    });
-
+    // CONSTRUCTOR: minimal by design (beta 22). Breadcrumb, safe
+    // mode check+arm, lifecycle observers. No hooks, no fonts, no
+    // class scan, no settings-heavy work.
+    TKCrumb([NSString stringWithFormat:@"launch %@ ctor", TKVersion]);
+    TKGuarded(@"launchFlag", ^{ TKLaunchFlagCheckAndArm(); });
     [[NSNotificationCenter defaultCenter]
-        addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+        addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
-      TKVideoEnded(note.object);
-    }];
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:@"tokify.settingsChanged"
-                    object:nil queue:NSOperationQueue.mainQueue
-                usingBlock:^(NSNotification *note) {
-      TKCrumb(@"settings changed");
-      // Speed memory: only a deliberate global-speed change while a
-      // creator is on screen is remembered for that creator.
-      NSString *globalSpeed = TKPick(@"playback.speed");
-      if (TKLastGlobalSpeed &&
-          ![globalSpeed isEqualToString:TKLastGlobalSpeed] &&
-          TKOn(@"playback.speedMemory")) {
-        TKRefreshCurrentVideo();
-        if (TKCurrentAuthor.length && [globalSpeed floatValue] > 0)
-          [TKSettings.shared rememberSpeed:[globalSpeed floatValue]
-                               forCreator:TKCurrentAuthor];
+      if (TKFirstActiveTime == 0) {
+        TKFirstActive();
+        return;
       }
-      TKLastGlobalSpeed = globalSpeed;
-      AVPlayer *player = TKCurrentPlayer;
-      if (player && player.rate > 0) player.rate = TKDesiredRate();
-      TKGuarded(@"settingsChanged", ^{
-        // Cheap, safe while the menu is open: progress + screenshot exit.
-        if (!TKOn(@"hide.screenshotMode") && TKScreenshotOn)
-          TKSetScreenshotMode(NO);
-        TKUpdateProgress();
-        // Everything hierarchy-touching is debounced and, while the
-        // menu is presented, deferred to menu close (beta 9). Rapid
-        // toggles and presets coalesce into a single apply.
-        if (!TKSafeMode && TKStage >= 4 && !TKMenuPresented) {
-          TKApplyGroup(@"reminder", ^{ TKApplyUploadReminder(YES); });
-          TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
-          TKMarkerClear();
-        }
-        TKFeaturesScheduleApply();
+      if (TKSafeMode) return;
+      // Foreground return: re-apply at current stage.
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (TKStage >= 4) TKGuarded(@"foregroundApply", ^{ TKFeaturesApply(); });
       });
-    }];
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:@"tokify.startScreenshot"
-                    object:nil queue:NSOperationQueue.mainQueue
-                usingBlock:^(NSNotification *note) {
-      TKSetScreenshotMode(YES);
     }];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationWillResignActiveNotification
                     object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
-      [TKSettings.shared statsSessionEnded];
+      if (TKDeferredDone) [TKSettings.shared statsSessionEnded];
       [TKOverlayTimer invalidate];
       TKOverlayTimer = nil;
       // Beta 14: resigning/backgrounding/being killed from the
@@ -5659,81 +5842,14 @@ void TKFeaturesInstall(void) {
       TKMarkerClear();
       TKLaunchFlagClear(@"will terminate");
     }];
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:UIApplicationDidBecomeActiveNotification
-                    object:nil queue:NSOperationQueue.mainQueue
-                usingBlock:^(NSNotification *note) {
-      BOOL first = TKFirstActiveTime == 0;
-      if (first) {
-        TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
-        NSLog(@"[Tokify] didBecomeActive (first)");
-        TKGuarded(@"launchFlag", ^{ TKLaunchFlagArm(); });
-      }
-      TKGuarded(@"statsStart", ^{ [TKSettings.shared statsSessionStarted]; });
-      if (TKSafeMode) {
-        TKLaunchSequencing = NO;
-        NSLog(@"[Tokify] safe mode: skipping stages 2-4");
-        return;
-      }
-      if (!first) { // foreground return: re-apply at current stage
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-          if (TKStage >= 4) TKGuarded(@"foregroundApply", ^{ TKFeaturesApply(); });
-        });
-        return;
-      }
-      // Beta 11 watchdog: whatever the gate combination, stages must
-      // complete. 15s after first active, if still staging and not in
-      // safe mode, clear any update pause and finish staging. Menu
-      // open/close normally beats this; it exists so apply can never
-      // sit blocked for a whole session.
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (TKSafeMode || TKStage >= 4) return;
-        NSLog(@"[Tokify] watchdog: finishing stages (was %ld, "
-              @"updatePaused %@)", (long)TKStage,
-              TKUpdatePaused ? @"yes" : @"no");
-        TKUpdatePaused = NO;
-        TKAdvanceStage(2);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
-            ^{ TKAdvanceStage(3); });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(),
-            ^{ TKAdvanceStage(4); });
-      });
-      // Staged launch: no hierarchy mutation in the first seconds;
-      // update launches stretch further and pause for menu/30s.
-      NSTimeInterval base = TKUpdateLaunch ? 12 : 5;
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)(base * NSEC_PER_SEC)), dispatch_get_main_queue(),
-          ^{ TKAdvanceStage(2); });
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)((base + 3) * NSEC_PER_SEC)), dispatch_get_main_queue(),
-          ^{ TKAdvanceStage(3); });
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-          (int64_t)((base + 6) * NSEC_PER_SEC)), dispatch_get_main_queue(),
-          ^{ TKAdvanceStage(4); });
-    }];
+    TKCrumb(@"ctor done, hooks deferred");
     // Late load: app may already be active, so didBecomeActive may
-    // never fire again. Start the settled clock now in that case.
+    // never fire again. Still nothing synchronous in the ctor.
     if (UIApplication.sharedApplication.applicationState ==
-        UIApplicationStateActive && TKFirstActiveTime == 0) {
-      TKFirstActiveTime = NSDate.date.timeIntervalSince1970;
-      TKGuarded(@"launchFlag", ^{ TKLaunchFlagArm(); });
-      if (!TKSafeMode) {
-        NSTimeInterval base = TKUpdateLaunch ? 12 : 5;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)(base * NSEC_PER_SEC)), dispatch_get_main_queue(),
-            ^{ TKAdvanceStage(2); });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)((base + 3) * NSEC_PER_SEC)), dispatch_get_main_queue(),
-            ^{ TKAdvanceStage(3); });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-            (int64_t)((base + 6) * NSEC_PER_SEC)), dispatch_get_main_queue(),
-            ^{ TKAdvanceStage(4); });
-        NSLog(@"[Tokify] staged launch scheduled (late load)");
-      }
+        UIApplicationStateActive) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (TKFirstActiveTime == 0) TKFirstActive();
+      });
     }
   });
 }

@@ -4,6 +4,27 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.22
+
+- **Launch crash / safe mode (Dieu's beta 21 video: splash ~2s, back
+  to App Library, "not even safe mode")** — root cause: everything
+  installed synchronously in the constructor (font registration,
+  recovery, update check, 19 core swizzles, beta 21's feed scan
+  retaining every runtime class with NSStringFromClass twice per
+  class and up to 24 setAwemeList: hooks, reference hooks), while
+  the safe-mode launch flag was only armed on first
+  didBecomeActive. A ctor death repeated every launch and never
+  armed safe mode. Beta 22: ctor is minimal (breadcrumb, safe-mode
+  check+arm, lifecycle observers); ALL hook installs deferred to
+  staged launch after first didBecomeActive (menu-entry hooks,
+  core hooks +3s/+6s on update, fonts/feed-scan/reference +2s
+  later); previous-launch death installs nothing except menu-entry
+  hooks/gestures. Feed scan lean (C-string matching, candidates
+  only, cap 16, generic DataController no longer priority);
+  setAwemeList: passes non-arrays and safe mode straight through,
+  probe exception-guarded. Breadcrumb ring 20 to 40 with a crumb
+  per install step.
+
 ## 1.0.0-beta.21
 
 - **Detection snapshot (Dieu's beta 19 Diagnostics)** — last apply ran
