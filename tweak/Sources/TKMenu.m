@@ -730,6 +730,7 @@ static UIView *TKLogoTile(CGFloat size) {
 @property (nonatomic, strong) UIButton *searchClear;
 @property (nonatomic, strong) UIButton *gravityReset;
 @property (nonatomic) BOOL pickingFont;
+@property (nonatomic) BOOL restartPending;
 @property (nonatomic, strong, readonly, nullable) NSDictionary *section;
 @end
 
@@ -1526,10 +1527,12 @@ static UIView *TKLogoTile(CGFloat size) {
   [self.stack addArrangedSubview:head];
 
   NSString *sid = section[@"id"];
-  if ([sid isEqualToString:@"presets"]) {
-    [self.stack addArrangedSubview:[self restartBanner]];
-  } else if ([sid isEqualToString:@"appearance"]) {
-    [self.stack addArrangedSubview:[self restartBanner]];
+  // Beta 23: restart pill exists in EVERY section. Before it only
+  // lived in Presets/Appearance, so changing Default tab (the one
+  // setting that truly needs a restart, in Features) showed no
+  // pill at all — Dieu: "the reset the app pop up don't come".
+  [self.stack addArrangedSubview:[self restartBanner]];
+  if ([sid isEqualToString:@"appearance"]) {
     [self.stack addArrangedSubview:[TKPreviewView new]];
     [self.stack addArrangedSubview:[self accentPanel]];
     [self.stack addArrangedSubview:[self saturationPanel]];
@@ -1548,7 +1551,7 @@ static UIView *TKLogoTile(CGFloat size) {
   for (NSDictionary *row in section[@"rows"])
     [rows addObject:[self rowView:section row:row showWhere:NO]];
   [self.stack addArrangedSubview:[self groupView:rows]];
-  UILabel *note = TKLabel(@"Changes save right away and apply when you close the menu.",
+  UILabel *note = TKLabel(@"Colour applies instantly. Everything else applies when you close the menu.",
                           12, UIFontWeightRegular, TKFaint());
   note.textAlignment = NSTextAlignmentCenter;
   [self.stack addArrangedSubview:note];
@@ -1559,7 +1562,7 @@ static UIView *TKLogoTile(CGFloat size) {
   // restart now smaller"). One row: icon, short text, Restart, Later.
   UIView *banner = [UIView new];
   banner.accessibilityIdentifier = @"restartBanner";
-  banner.hidden = YES;
+  banner.hidden = !self.restartPending;
   banner.backgroundColor = [TKAccent() colorWithAlphaComponent:0.12];
   banner.layer.cornerRadius = 999;
   banner.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1599,11 +1602,20 @@ static UIView *TKLogoTile(CGFloat size) {
   ]];
   return banner;
 }
+// Beta 23 audit: Default tab is the only setting that cannot
+// apply live (it is read once at launch). Colour/theme/font and
+// every toggle apply instantly or on menu close, so they must
+// NOT show the restart pill any more.
+- (BOOL)restartRequiredForKey:(NSString *)key {
+  return [key isEqualToString:@"features.defaultTab"];
+}
 - (void)showRestartBanner {
+  self.restartPending = YES;
   for (UIView *view in self.stack.arrangedSubviews)
     if ([view.accessibilityIdentifier isEqualToString:@"restartBanner"]) view.hidden = NO;
 }
 - (void)restartLater {
+  self.restartPending = NO;
   for (UIView *view in self.stack.arrangedSubviews)
     if ([view.accessibilityIdentifier isEqualToString:@"restartBanner"]) view.hidden = YES;
   [self toast:@"Applies next time TikTok opens"];
@@ -1680,7 +1692,7 @@ static UIView *TKLogoTile(CGFloat size) {
   UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:dots];
   row.spacing = 8;
   row.distribution = UIStackViewDistributionEqualSpacing;
-  return [self panelWithTitle:@"Accent colour" hint:@"Recolours the menu now, TikTok when you close it."
+  return [self panelWithTitle:@"Accent colour" hint:@"Recolours the menu and TikTok instantly."
                       current:TKSettings.shared.accentName content:row];
 }
 - (UIView *)saturationPanel {
@@ -1715,7 +1727,7 @@ static UIView *TKLogoTile(CGFloat size) {
   [[NSNotificationCenter defaultCenter]
       postNotificationName:@"tokify.settingsChanged" object:nil];
   [self rebuild];
-  [self toast:@"Accent applies in TikTok when you close the menu"];
+  [self toast:@"Accent applied"];
 }
 - (void)saturationChanged:(UISlider *)slider {
   TKSettings.shared.saturation = slider.value;
@@ -1771,7 +1783,7 @@ static UIView *TKLogoTile(CGFloat size) {
       return;
     }
     [self rebuild];
-    if ([section[@"id"] isEqualToString:@"appearance"]) [self showRestartBanner];
+    if ([self restartRequiredForKey:key]) [self showRestartBanner];
   } else if ([row[@"type"] isEqualToString:@"p"]) {
     if ([key hasPrefix:@"appicon."]) [self appIconSheet:key row:row];
     else [self pickerSheet:key row:row];
@@ -1875,8 +1887,14 @@ static UIView *TKLogoTile(CGFloat size) {
   NSDictionary *row = [self findRow:key section:nil];
   [self dismissViewControllerAnimated:YES completion:^{
     [self rebuild];
-    // Beta 13: Appearance applies on menu close, no restart needed.
-    [self toast:[NSString stringWithFormat:@"%@: %@", row[@"title"], value]];
+    // Beta 23: colour/theme/font apply instantly; only Default
+    // tab shows the restart pill.
+    if ([self restartRequiredForKey:key]) {
+      [self showRestartBanner];
+      [self toast:@"Restart TikTok to apply Default tab"];
+    } else {
+      [self toast:[NSString stringWithFormat:@"%@: %@", row[@"title"], value]];
+    }
   }];
 }
 - (void)dismissSheet {
@@ -1965,7 +1983,7 @@ static UIView *TKLogoTile(CGFloat size) {
           : [TKSettings.shared applyPreset:name];
       NSDictionary *row = [self findRow:key section:nil];
       [self rebuild];
-      if (appearanceChanged) [self showRestartBanner];
+      (void)appearanceChanged; // colour applies instantly now
       [self toast:[NSString stringWithFormat:@"%@ applied", row[@"title"]]];
     }
   } else if ([key isEqualToString:@"font.uploadFont"]) {
@@ -2392,8 +2410,7 @@ static UIView *TKLogoTile(CGFloat size) {
   }
   [self dismissViewControllerAnimated:YES completion:^{
     [self rebuild];
-    [self showRestartBanner];
-    [self toast:[NSString stringWithFormat:@"Accent %@",
+    [self toast:[NSString stringWithFormat:@"Accent %@ applied",
                  TKSettings.shared.accentHex]];
   }];
 }
@@ -2402,8 +2419,7 @@ static UIView *TKLogoTile(CGFloat size) {
     return;
   [self dismissViewControllerAnimated:YES completion:^{
     [self rebuild];
-    [self showRestartBanner];
-    [self toast:[NSString stringWithFormat:@"Accent %@",
+    [self toast:[NSString stringWithFormat:@"Accent %@ applied",
                  TKSettings.shared.accentHex]];
   }];
 }
@@ -2675,10 +2691,16 @@ static UIView *TKLogoTile(CGFloat size) {
       ? nil : [NSData dataWithContentsOfURL:url];
   if (scoped) [url stopAccessingSecurityScopedResource];
   id payload = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  NSString *tabBefore = [TKSettings.shared stringForKey:@"features.defaultTab"];
   BOOL ok = [TKSettings.shared importPayload:payload];
+  BOOL tabChanged = ok && ![tabBefore isEqualToString:
+      [TKSettings.shared stringForKey:@"features.defaultTab"]];
   [self dismissViewControllerAnimated:YES completion:^{
     [self rebuild];
-    [self toast:ok ? @"Settings imported" : @"That file is not a Tokify export"];
+    if (tabChanged) [self showRestartBanner];
+    [self toast:ok ? (tabChanged ? @"Imported — restart for Default tab"
+                                  : @"Settings imported")
+                   : @"That file is not a Tokify export"];
   }];
 }
 - (void)importCodeTapped:(UIButton *)sender {
@@ -2698,11 +2720,16 @@ static UIView *TKLogoTile(CGFloat size) {
   NSString *code = [text.text stringByTrimmingCharactersInSet:
       NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if (!code.length) { [self toast:@"Paste a code first"]; return; }
+  NSString *tabBefore = [TKSettings.shared stringForKey:@"features.defaultTab"];
   BOOL ok = [TKSettings.shared importShareCode:code];
+  BOOL tabChanged = ok && ![tabBefore isEqualToString:
+      [TKSettings.shared stringForKey:@"features.defaultTab"]];
   if (!ok) { [self toast:@"That code did not read"]; return; }
   [self dismissViewControllerAnimated:YES completion:^{
     [self rebuild];
-    [self toast:@"Settings imported"];
+    if (tabChanged) [self showRestartBanner];
+    [self toast:tabChanged ? @"Imported — restart for Default tab"
+                            : @"Settings imported"];
   }];
 }
 

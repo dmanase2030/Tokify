@@ -20,7 +20,7 @@
         @{@"key":@"confirmFollow",@"title":@"Confirm follow",@"desc":@"Ask before following an account",@"icon":@"person.badge.plus",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"copyDesc",@"title":@"Copy description",@"desc":@"Long-press a caption to copy its text",@"icon":@"doc.on.doc",@"type":@"t",@"default":@YES,@"options":@[]},
         @{@"key":@"safariLinks",@"title":@"Open links in Safari",@"desc":@"Open links in Safari instead of TikTok's browser",@"icon":@"safari",@"type":@"t",@"default":@NO,@"options":@[]},
-        @{@"key":@"defaultTab",@"title":@"Default tab",@"desc":@"Tab TikTok opens on. Applies from next launch",@"icon":@"house",@"type":@"p",@"default":@"For You",@"options":@[@"Following",@"For You",@"Profile"]},
+        @{@"key":@"defaultTab",@"title":@"Default tab",@"desc":@"Tab TikTok opens on. Needs a restart — Tokify shows the restart pill",@"icon":@"house",@"type":@"p",@"default":@"For You",@"options":@[@"Following",@"For You",@"Profile"]},
         @{@"key":@"noPullRefresh",@"title":@"Disable pull-to-refresh",@"desc":@"Stop pull-down from reloading the feed",@"icon":@"arrow.clockwise",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"exactCounts",@"title":@"Exact counts",@"desc":@"Show 12,408 instead of 12.4K, where TikTok exposes the real count",@"icon":@"number",@"type":@"t",@"default":@NO,@"options":@[]},
         @{@"key":@"showDate",@"title":@"Show upload date",@"desc":@"Show upload age by the username, where TikTok exposes it",@"icon":@"doc.text",@"type":@"t",@"default":@NO,@"options":@[]},
