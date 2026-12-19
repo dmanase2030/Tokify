@@ -4,6 +4,19 @@ Every release gets an entry here and in `+changelog`
 (`tweak/Sources/TKSettings.m`); the What's New sheet shows it on first load
 of that version.
 
+## 1.0.0-beta.26
+
+- **Font in comments** — comment text, names, timestamps and the
+  comment input (incl. placeholder) now take the chosen font family
+  and comment size. Attributed-string runs are transformed in place,
+  colours/links preserved; comment cells re-apply on reuse and when
+  the sheet opens. Changing family re-transforms reused labels from
+  their original size instead of sticking on the old font.
+- **iCloud custom fonts** — picking a not-yet-downloaded iCloud font
+  (Dieu's minecraft_font.ttf) starts the download, waits up to ~30s,
+  then installs/selects it; every failure toasts the exact reason.
+  .ttc fonts register on launch too.
+
 ## 1.0.0-beta.25
 
 - **Menu redesign (Dieu approved the mockup: "Build it like this")** —

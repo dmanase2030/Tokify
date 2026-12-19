@@ -3,7 +3,7 @@
 #import <math.h>
 #import <CoreText/CoreText.h>
 
-NSString *const TKVersion = @"1.0.0-beta.25";
+NSString *const TKVersion = @"1.0.0-beta.26";
 
 @interface TKSettings ()
 + (NSDictionary *)themePacks;
@@ -57,6 +57,12 @@ NSString *const TKVersion = @"1.0.0-beta.25";
   // Every release adds its entry here. The sheet shows the entry whose key
   // matches TKVersion, once, on first load of that version.
   return @{
+    @"1.0.0-beta.26": @[
+      @{@"icon": @"text.bubble", @"title": @"Font in comments too",
+        @"description": @"Your font now applies to comment text, names, timestamps and the comment box — not just captions and menus. Colours stay TikTok's."},
+      @{@"icon": @"icloud.and.arrow.down", @"title": @"iCloud fonts install",
+        @"description": @"Picking a font that only lives in iCloud (cloud icon in Files) used to fail silently. Tokify downloads it, waits, then installs and selects it — or tells you exactly why not."},
+    ],
     @"1.0.0-beta.25": @[
       @{@"icon": @"rectangle.3.group", @"title": @"Menu, remade",
         @"description": @"The approved mockup, built in: compact header with the BETA pill inline, hero clear of search, smaller section cards with clean icons, iOS-style switches and a normal Done bar."},
@@ -595,7 +601,8 @@ NSString *const TKVersion = @"1.0.0-beta.25";
     for (NSString *file in [fm contentsOfDirectoryAtPath:
              TKSettings.customFontDirectory error:nil]) {
       NSString *ext = file.pathExtension.lowercaseString;
-      if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"])
+      if (![ext isEqualToString:@"ttf"] && ![ext isEqualToString:@"otf"] &&
+          ![ext isEqualToString:@"ttc"])
         continue;
       NSURL *url = [NSURL fileURLWithPath:
           [TKSettings.customFontDirectory stringByAppendingPathComponent:file]];
@@ -632,12 +639,29 @@ NSString *const TKVersion = @"1.0.0-beta.25";
           url.lastPathComponent ?: @"That file"];
     NSData *data = nil;
     if (!fail) {
+      // Beta 26: Dieu's minecraft_font.ttf lived in iCloud (cloud
+      // icon in Files). A not-yet-downloaded ubiquitous item reads
+      // as empty/placeholder. Kick the download off here; the
+      // picker delegate waits and retries, this is the backstop.
+      NSNumber *isUbiquitous = nil;
+      [url getResourceValue:&isUbiquitous
+                     forKey:NSURLIsUbiquitousItemKey error:nil];
+      if (isUbiquitous.boolValue) {
+        NSString *status = nil;
+        [url getResourceValue:&status
+            forKey:NSURLUbiquitousItemDownloadingStatusKey error:nil];
+        if (status && ![status isEqualToString:
+                NSURLUbiquitousItemDownloadingStatusCurrent])
+          [NSFileManager.defaultManager
+              startDownloadingUbiquitousItemAtURL:url error:nil];
+      }
       NSError *readError = nil;
       data = [NSData dataWithContentsOfURL:url options:0 error:&readError];
       if (!data.length)
         fail = [NSString stringWithFormat:
-            @"Could not read %@ (%@). If it is in iCloud, download "
-            @"it in Files first, then try again",
+            @"Could not read %@ (%@). If it is in iCloud, Tokify "
+            @"started the download — wait a few seconds and pick "
+            @"it again",
             url.lastPathComponent ?: @"that file",
             readError.localizedDescription ?: @"no data"];
       else if (data.length > 10 * 1024 * 1024)
