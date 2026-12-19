@@ -338,6 +338,21 @@ static NSMutableArray<NSString *> *TKHookLog;
 static NSInteger TKDetectRail, TKDetectCaption, TKDetectTopTabs;
 static NSInteger TKHideTopTabsHidden, TKHideRailHidden, TKHideCaptionHidden;
 static NSInteger TKDetectTabBar, TKDetectCustomTabBar, TKDetectShopHidden;
+// Beta 21 (Dieu's beta 19 Diagnostics): last apply ran during launch
+// sequencing, before feed chrome existed, then menu-open deferred
+// everything — so rail/caption/top-tabs read 0 even though the feed
+// screenshot showed them. Keep the last FEED apply as its own
+// snapshot; a non-feed/menu apply never overwrites it with zeros.
+static NSInteger TKFeedSnapRail, TKFeedSnapCaption, TKFeedSnapTopTabs;
+static NSInteger TKFeedSnapTabItems, TKFeedSnapShopHidden;
+static NSTimeInterval TKFeedSnapTime;
+static BOOL TKLastApplyWasFeed;
+static NSString *TKShopReason;
+static NSMutableDictionary<NSString *, NSNumber *> *TKFeedListByClass;
+static NSInteger TKModelsSeen;
+static NSInteger TKAutoAdvanceCount;
+static NSString *TKAutoAdvanceMethod;
+static NSString *TKSettingsSeen;
 static NSInteger TKEntrySettingsInjected, TKEntryDrawerInjected;
 // Beta 13 appearance counters: proof in Diagnostics that Appearance
 // landed in TikTok itself, not only in Tokify's menu.
@@ -1100,6 +1115,14 @@ static NSArray *TKFilterAwemeList(NSArray *list) {
 @implementation NSObject (TKFeedFilter)
 - (void)tk_setAwemeList:(id)list {
   TKFeedListsSeen++;
+  // Beta 21 probe: which hooked class actually receives lists on
+  // TikTok 48.1 (beta 19: 12 classes hooked, 0 lists seen).
+  @synchronized (TKLearnLock()) {
+    if (!TKFeedListByClass)
+      TKFeedListByClass = [NSMutableDictionary dictionary];
+    NSString *cls = NSStringFromClass(self.class);
+    TKFeedListByClass[cls] = @(TKFeedListByClass[cls].integerValue + 1);
+  }
   if (TKSafeMode) { [self tk_setAwemeList:list]; return; }
   id filtered = list;
   @try { filtered = TKFilterAwemeList(list); }
@@ -1363,37 +1386,61 @@ static void TKAdvanceFeed(void) {
   if (now - TKLastAdvance < 2.5) return;
   TKLastAdvance = now;
   TKLastAdvancedItem = item;
-  TKCrumb(@"autoScroll advance");
+  // Beta 21 round 3 (crashed twice again on beta 19 after the beta
+  // 17 guards): the 1.5s marker window blamed feedScroll for ANY
+  // death shortly after a video ended — and videos end constantly.
+  // Marker now covers only the advance call itself (+0.5s settle),
+  // clears only if it is still ours, the selector's return type is
+  // verified void, and every advance breadcrumbs its method so the
+  // next Diagnostics names exactly what ran.
   TKMarkerWrite(@"feedScroll");
   TKGuarded(@"autoScrollAdvance", ^{
     UIViewController *feedVC = TKFeedViewController;
     BOOL onScreen = feedVC && feedVC.isViewLoaded &&
-        feedVC.view.window != nil && !feedVC.presentedViewController;
+        feedVC.view.window != nil && !feedVC.view.hidden &&
+        feedVC.view.alpha > 0.1 && !feedVC.presentedViewController;
     Method method = feedVC ? class_getInstanceMethod(feedVC.class,
         @selector(scrollToNextVideo)) : NULL;
-    // Only the exact no-argument signature is safe to call blind.
+    char returnType[16] = {0};
+    if (method) method_getReturnType(method, returnType, sizeof(returnType));
+    // Only the exact no-argument void signature is safe to call blind.
     if (onScreen && method &&
-        method_getNumberOfArguments(method) == 2) {
+        method_getNumberOfArguments(method) == 2 &&
+        returnType[0] == 'v') {
+      TKAutoAdvanceMethod = [NSString stringWithFormat:
+          @"scrollToNextVideo on %@", NSStringFromClass(feedVC.class)];
+      TKCrumb([NSString stringWithFormat:@"autoScroll advance %@",
+          TKAutoAdvanceMethod]);
       ((void (*)(id, SEL))objc_msgSend)(feedVC,
           @selector(scrollToNextVideo));
+      TKAutoAdvanceCount++;
       return;
     }
     UIScrollView *feed = TKFeedScrollView();
-    if (!feed || feed.isDragging || feed.isDecelerating) return;
+    if (!feed || feed.isDragging || feed.isDecelerating) {
+      TKAutoAdvanceMethod = @"skipped (no settled feed scroll view)";
+      TKCrumb(@"autoScroll skipped: no settled feed scroll view");
+      return;
+    }
     CGFloat page = feed.bounds.size.height;
     if (page < 300) return;
     CGFloat target = feed.contentOffset.y + page;
     CGFloat maxOffset = feed.contentSize.height - page;
-    if (target > maxOffset + 1) return;
+    if (target > maxOffset + 1) {
+      TKAutoAdvanceMethod = @"skipped (already at last video)";
+      return;
+    }
+    TKAutoAdvanceMethod = @"paging scroll fallback";
+    TKCrumb(@"autoScroll advance paging fallback");
     [feed setContentOffset:CGPointMake(feed.contentOffset.x, target)
                   animated:YES];
+    TKAutoAdvanceCount++;
   });
-  // Clear the marker once the advance has had time to settle; a
-  // crash inside that window is attributed to feedScroll, a clean
-  // background/terminate clears it via the usual paths.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-      (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    TKMarkerClear();
+      (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    NSString *body = [NSString stringWithContentsOfFile:TKMarkerPath()
+        encoding:NSUTF8StringEncoding error:nil];
+    if ([body hasPrefix:@"feedScroll"]) TKMarkerClear();
   });
 }
 
@@ -1441,7 +1488,16 @@ static void TKWatchPlayer(AVPlayer *player) {
 @implementation AVPlayer (TKPlayback)
 - (void)tk_play {
   TKCurrentPlayer = self;
-  TKPlayerSeen = YES;
+  if (!TKPlayerSeen) {
+    TKPlayerSeen = YES;
+    // Beta 21: first playing video proves the feed settled; the
+    // launch-sequencing apply ran before feed chrome existed and
+    // read rail/caption/top-tabs 0. Re-apply now that it is real.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      TKFeaturesScheduleApply();
+    });
+  }
   // Beta 15: play can be called off-main; UIKit work must not run
   // there. Record now, watch/progress on main.
   if (NSThread.isMainThread) {
@@ -1508,11 +1564,28 @@ static NSInteger TKFontLabelsStyled;
 // point size and capped, Dynamic Type traits are preserved, and a
 // label already carrying our transformed font is never re-scaled.
 static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
-  NSString *family = TKPick(@"font.family");
-  CGFloat scale = TKTextScale(TKPick(@"font.textSize"));
-  CGFloat captionScale = TKTextScale(TKPick(@"appearance.captionSize"));
-  CGFloat commentScale = TKTextScale(TKPick(@"feed.commentSize"));
-  BOOL boldWanted = TKOn(@"font.boldCaptions");
+  // Beta 21: setFont: is a hot hook (2079 transforms in beta 19
+  // Diagnostics). Cache the font settings for 1s instead of three
+  // settings reads per label, and count UNIQUE labels styled, not
+  // every transform of a reused cell.
+  static NSString *cachedFamily;
+  static CGFloat cachedScale, cachedCaption, cachedComment;
+  static BOOL cachedBold;
+  static NSTimeInterval cachedAt;
+  NSTimeInterval nowFont = NSDate.date.timeIntervalSince1970;
+  if (nowFont - cachedAt > 1.0 || !cachedFamily) {
+    cachedAt = nowFont;
+    cachedFamily = TKPick(@"font.family") ?: @"System";
+    cachedScale = TKTextScale(TKPick(@"font.textSize"));
+    cachedCaption = TKTextScale(TKPick(@"appearance.captionSize"));
+    cachedComment = TKTextScale(TKPick(@"feed.commentSize"));
+    cachedBold = TKOn(@"font.boldCaptions");
+  }
+  NSString *family = cachedFamily;
+  CGFloat scale = cachedScale;
+  CGFloat captionScale = cachedCaption;
+  CGFloat commentScale = cachedComment;
+  BOOL boldWanted = cachedBold;
   BOOL familyWanted = family.length &&
       ![family isEqualToString:@"System"];
   if (!familyWanted && scale == 1.0 && captionScale == 1.0 &&
@@ -1523,11 +1596,14 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   if (already && [font.fontName isEqualToString:already.fontName] &&
       fabs(font.pointSize - already.pointSize) < 0.01)
     return font;
-  BOOL captionContext = TKForceCaptionStyle ||
+  // Ancestor walks only when a context-specific setting is on.
+  BOOL needsContext = TKForceCaptionStyle || captionScale != 1.0 ||
+      commentScale != 1.0 || boldWanted;
+  BOOL captionContext = needsContext && (TKForceCaptionStyle ||
       TKAncestorClassContains(label, @[@"BottomBar", @"Desc", @"Caption",
           @"BottomInfo", @"FeedInfo", @"DescriptionBar", @"Author",
-          @"UserName", @"FeedBaseBottom", @"PlayInteraction"]);
-  BOOL commentContext =
+          @"UserName", @"FeedBaseBottom", @"PlayInteraction"]));
+  BOOL commentContext = needsContext &&
       TKAncestorClassContains(label, @[@"Comment"]);
   if (captionContext) scale *= captionScale;
   if (commentContext) scale *= commentScale;
@@ -1559,7 +1635,12 @@ static UIFont *TKTransformedFont(UIFont *font, UILabel *label) {
   if (result != font) {
     objc_setAssociatedObject(label, TKFontTransformedKey, result,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    TKFontLabelsStyled++;
+    static const void *TKFontCountedKey = &TKFontCountedKey;
+    if (!objc_getAssociatedObject(label, TKFontCountedKey)) {
+      objc_setAssociatedObject(label, TKFontCountedKey, @YES,
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      TKFontLabelsStyled++;
+    }
   }
   return result;
 }
@@ -1770,6 +1851,15 @@ static BOOL TKBypassConfirm;
             (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
           TKGuarded(@"sideDrawerEntryRetry",
                     ^{ TKInjectSideDrawerEntry(weakSelf); });
+          // Beta 21: Settings card got no retry (drawer did) and
+          // read injected 0; its table may load after viewDidAppear.
+          TKGuarded(@"settingsEntryRetry",
+                    ^{ TKInjectSettingsEntry(weakSelf); });
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          TKGuarded(@"settingsEntryRetry2",
+                    ^{ TKInjectSettingsEntry(weakSelf); });
         });
       });
     }
@@ -2553,28 +2643,39 @@ static void TKApplyTabBar(void) {
   BOOL hideShop = TKOn(@"feed.hideShop");
   if (hideShop && !TKRemovedShopVC) {
     NSArray<UIViewController *> *vcs = tabs.viewControllers;
-    // Strict (beta 7): only the expected tab shape, Shop actually
-    // labelled, and Home selected. Anything else: skip + log.
-    NSString *selectedTitle = selected.tabBarItem.title ?: @"";
-    BOOL expectedShape = vcs.count >= 4 && vcs.count <= 6 &&
-        (tabs.selectedIndex == 0 ||
-         [selectedTitle containsString:@"Home"] ||
-         [selectedTitle containsString:@"For You"]);
+    // Beta 21: beta 7 strictness (Home must be selected) plus
+    // tabBarItem.title-only matching meant Hide Shop silently never
+    // fired (beta 19 Diagnostics: toggle on, Shop still there, no
+    // reason). Removing a NON-selected tab is safe from any tab;
+    // titles are gathered from every place TikTok may put them, and
+    // every outcome records a Diagnostics reason. Note TikTok 48.1
+    // bottom bar is Home/Friends/+/Inbox/Profile — Shop lives in
+    // the TOP row, hidden by the geometry pass; this path covers
+    // builds/accounts where Shop is a bottom tab.
+    BOOL expectedShape = vcs.count >= 4 && vcs.count <= 6;
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (NSUInteger i = 0; i < vcs.count; i++) {
+      NSString *t = vcs[i].tabBarItem.title ?: vcs[i].title ?: @"";
+      if (!t.length && i < tabs.tabBar.items.count)
+        t = tabs.tabBar.items[i].title ?:
+            tabs.tabBar.items[i].accessibilityLabel ?: @"";
+      [titles addObject:t.length ? t : @"(untitled)"];
+    }
     if (!expectedShape) {
-      static BOOL loggedShape;
-      if (!loggedShape) {
-        loggedShape = YES;
-        NSLog(@"[Tokify] hideShop skipped: unexpected tabs (%lu, sel %ld %@)",
-              (unsigned long)vcs.count, (long)tabs.selectedIndex, selectedTitle);
-      }
+      TKShopReason = [NSString stringWithFormat:
+          @"skipped: %lu bottom tabs (expected 4-6)",
+          (unsigned long)vcs.count];
     } else if (vcs.count > 3) {
+      BOOL foundShop = NO;
       for (NSUInteger i = 0; i < vcs.count; i++) {
-        NSString *title = vcs[i].tabBarItem.title ?: @"";
+        NSString *title = titles[i];
         NSString *label = vcs[i].tabBarItem.accessibilityLabel ?: @"";
-        NSString *className = NSStringFromClass(vcs[i].class);
-        (void)className;
         if ([title containsString:@"Shop"] || [label containsString:@"Shop"]) {
-          if (tabs.selectedIndex == (NSInteger)i) break; // never yank visible tab
+          foundShop = YES;
+          if (tabs.selectedIndex == (NSInteger)i) {
+            TKShopReason = @"Shop tab is selected; hides after you leave it";
+            break; // never yank visible tab
+          }
           // Next runloop, re-checked: UIKit aborts on VC removal during
           // its own layout/transition work, and @try cannot catch that.
           UIViewController *shopVC = vcs[i];
@@ -2599,12 +2700,18 @@ static void TKApplyTabBar(void) {
                 tabs.selectedIndex = kept.count - 1;
               else if (before > shopIndex)
                 tabs.selectedIndex = before - 1;
+              TKShopReason = @"bottom Shop tab removed by Tokify";
               NSLog(@"[Tokify] Shop tab removed");
             });
           });
           break;
         }
       }
+      if (!foundShop)
+        TKShopReason = [NSString stringWithFormat:
+            @"no Shop in bottom bar (%@); top-row Shop entry is "
+            @"hidden by the feed pass",
+            [titles componentsJoinedByString:@", "]];
     }
   } else if (!hideShop && TKRemovedShopVC) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -3400,9 +3507,14 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
       }
       return;
     }
-    // --- right rail buttons
-    if (isButton && frame.origin.x > w * 0.70 &&
-        frame.origin.y > h * 0.28 && frame.origin.y < h * 0.90 &&
+    // --- right rail buttons. Beta 21: TikTok 48.1 rail items are
+    // not necessarily UIControls (element-based interaction layer),
+    // so requiring isButton read rail 0. Any rail-sized labelled
+    // view on the right edge counts, deduped by view.
+    if (frame.origin.x > w * 0.70 &&
+        frame.origin.y > h * 0.28 && frame.origin.y < h * 0.88 &&
+        frame.size.width >= 24 && frame.size.width <= 110 &&
+        frame.size.height >= 24 && frame.size.height <= 130 &&
         TKLabelHas(label, @[@"like", @"comment", @"share", @"favorite",
                             @"favourite", @"save", @"collect"])) {
       rail++;
@@ -3529,7 +3641,9 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
   });
   // Beta 18 post-walk: tab items, then caption candidates.
   {
-    BOOL feedChrome = rail > 0 || topTabs > 0;
+    // Player seen also proves feed: captions must not stay unstyled
+    // just because rail/top detection missed on a new layout.
+    BOOL feedChrome = rail > 0 || topTabs > 0 || TKPlayerSeen;
     // --- tab items: unique, sorted, selected-aware
     NSArray<UIView *> *items = [tabItemViews sortedArrayUsingComparator:
         ^NSComparisonResult(UIView *a, UIView *b) {
@@ -3715,11 +3829,16 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
             (TKOn(@"feed.hideShop") && TKLabelHas(clabel, @[@"shop"]));
         TKSetHiddenByTokify(candidate, entryHide);
       }
-      if (hideTabs) {
-        topTabs = MAX(topTabs, (NSInteger)row.count);
+      // Count the row as detected top tabs even when not hiding
+      // (beta 19 read top tabs 0 with Following/For You on screen).
+      topTabs = MAX(topTabs, (NSInteger)row.count);
+      for (UIView *candidate in row)
+        if (TKOn(@"feed.hideShop") &&
+            TKLabelHas(TKViewLabel(candidate), @[@"shop"]))
+          shopHidden = MAX(shopHidden, 1);
+      if (hideTabs)
         TKHideTopTabsHidden = MAX(TKHideTopTabsHidden,
                                   (NSInteger)row.count);
-      }
       break;
     }
   }
@@ -3912,6 +4031,17 @@ static void TKGeometryApply(UIWindow *window, BOOL hideRail,
   TKDetectCustomTabBar = tabContainer ? tabItems : 0;
   TKDetectShopHidden = shopHidden;
   if (tabContainer) TKDetectTabBar = tabItems;
+  TKLastApplyWasFeed = rail > 0 || topTabs > 0 || caption > 0;
+  if (TKLastApplyWasFeed) {
+    TKFeedSnapRail = rail;
+    TKFeedSnapCaption = caption;
+    TKFeedSnapTopTabs = topTabs;
+    TKFeedSnapTabItems = tabItems;
+    TKFeedSnapShopHidden = shopHidden;
+    TKFeedSnapTime = NSDate.date.timeIntervalSince1970;
+    if (shopHidden > 0 && TKOn(@"feed.hideShop"))
+      TKShopReason = @"Shop entry hidden in feed top row";
+  }
 }
 
 // ------------------------------------------------------------------- apply
@@ -4463,6 +4593,9 @@ void TKFeaturesApply(void) {
   }
   if (!TKGroupFired) TKGroupFired = [NSMutableDictionary dictionary];
   TKCountGroup(TKGroupFired, @"hideChrome");
+  // walkStyle runs inside this walk; count it so Diagnostics does
+  // not imply it never fired (absent in beta 19 report).
+  TKCountGroup(TKGroupFired, @"walkStyle");
   if (TKLaunchSequencing)
     [NSUserDefaults.standardUserDefaults
         removeObjectForKey:@"tokify.groupOffence.hideChrome"];
@@ -4477,6 +4610,22 @@ void TKFeaturesApply(void) {
   }
   TKApplyGroup(@"progress", ^{ TKUpdateProgress(); });
   TKApplyGroup(@"overlay", ^{ TKUpdateOverlay(); });
+  // Beta 21 settle retry: an apply that found no feed chrome at all
+  // probably ran before the feed loaded (launch sequencing). Retry
+  // a few times, capped, instead of leaving detection at zero until
+  // the next scroll/menu close.
+  {
+    static NSInteger zeroRetries;
+    if (!TKLastApplyWasFeed && zeroRetries < 4 && !TKMenuPresented) {
+      zeroRetries++;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+          (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        TKFeaturesScheduleApply();
+      });
+    } else if (TKLastApplyWasFeed) {
+      zeroRetries = 0;
+    }
+  }
   TKMarkerClear(); // whole apply survived: no crash to recover from
   TKWalkBudgetArmed = NO;
   TKApplyInProgress = NO;
@@ -4861,7 +5010,15 @@ static void TKRefreshEntryAccent(UIView *entry) {
 }
 static void TKInjectSettingsEntry(UIViewController *vc) {
   if (!vc || !vc.view.window) return;
-  if (!TKLooksLikeSettings(vc)) return;
+  if (!TKLooksLikeSettings(vc)) {
+    NSString *title = vc.title ?: vc.navigationItem.title ?: @"";
+    if ([title containsString:@"Setting"])
+      TKSettingsSeen = [NSString stringWithFormat:
+          @"%@ (title %@, not recognised as Settings)",
+          NSStringFromClass(vc.class), title];
+    return;
+  }
+  TKSettingsSeen = NSStringFromClass(vc.class);
   if (!TKOn(@"features.settingsEntry")) {
     TKRemoveSettingsEntry(vc);
     return;
@@ -5104,11 +5261,22 @@ NSString *TKFeaturesDiagnostics(void) {
   [out appendFormat:@"Accent: %@ (%@), theme: %@\n",
       TKSettings.shared.accentHex, TKSettings.shared.accentName,
       TKPick(@"appearance.themePack")];
-  [out appendFormat:@"Detected last apply: rail %ld, caption %ld, "
-      @"top tabs %ld, tab items %ld (custom bar %ld), Shop hidden %ld\n",
+  [out appendFormat:@"Detected last feed apply: rail %ld, caption %ld, "
+      @"top tabs %ld, tab items %ld, Shop hidden %ld (%@)\n",
+      (long)TKFeedSnapRail, (long)TKFeedSnapCaption,
+      (long)TKFeedSnapTopTabs, (long)TKFeedSnapTabItems,
+      (long)TKFeedSnapShopHidden,
+      TKFeedSnapTime > 0
+          ? [NSDateFormatter localizedStringFromDate:
+                [NSDate dateWithTimeIntervalSince1970:TKFeedSnapTime]
+                dateStyle:NSDateFormatterNoStyle
+                timeStyle:NSDateFormatterMediumStyle]
+          : @"no feed apply yet"];
+  [out appendFormat:@"Last apply screen: %@ (rail %ld, caption %ld, "
+      @"top tabs %ld, tab items %ld, custom bar %ld)\n",
+      TKLastApplyWasFeed ? @"feed" : @"not feed / feed not loaded yet",
       (long)TKDetectRail, (long)TKDetectCaption, (long)TKDetectTopTabs,
-      (long)TKDetectTabBar, (long)TKDetectCustomTabBar,
-      (long)TKDetectShopHidden];
+      (long)TKDetectTabBar, (long)TKDetectCustomTabBar];
   [out appendFormat:@"Hidden last apply: top tabs %ld (toggle %@), "
       @"rail %ld, caption %ld, Shop %ld (toggle %@)\n",
       (long)TKHideTopTabsHidden,
@@ -5128,13 +5296,15 @@ NSString *TKFeaturesDiagnostics(void) {
       TKSettings.shared.accentHex, (int)TKSettings.shared.saturation,
       TKOn(@"appearance.coloursAccent") ? @"on" : @"off",
       TKOn(@"appearance.bgAccent") ? @"on" : @"off"];
-  [out appendFormat:@"Font: %@, text size %@, labels styled %ld\n",
+  [out appendFormat:@"Font: %@, text size %@, unique labels styled %ld\n",
       TKPick(@"font.family"), TKPick(@"font.textSize"),
       (long)TKFontLabelsStyled];
   [out appendFormat:@"Menu entries: Settings card injected %ld, "
-      @"side drawer row injected %ld, opener %@\n",
+      @"side drawer row injected %ld, opener %@, last Settings "
+      @"screen seen: %@\n",
       (long)TKEntrySettingsInjected, (long)TKEntryDrawerInjected,
-      TKPick(@"features.openGesture")];
+      TKPick(@"features.openGesture"),
+      TKSettingsSeen ?: @"none this launch"];
   [out appendFormat:@"Stage reached: %ld of 4%@\n", (long)TKStage,
       TKStage >= 4 ? @" (all features staged in)"
                    : @" (features still staging in)"];
@@ -5144,16 +5314,27 @@ NSString *TKFeaturesDiagnostics(void) {
       TKUpdatePaused ? @"ON (open menu or wait 30s)" : @"off"];
   [out appendFormat:@"Hooks installed: %ld, skipped: %ld\n",
       (long)TKHooksInstalled, (long)TKHooksSkipped];
-  [out appendFormat:@"Feed lists seen: %ld\n", (long)TKFeedListsSeen];
+  [out appendFormat:@"Feed lists seen: %ld, models seen: %ld\n",
+      (long)TKFeedListsSeen, (long)TKModelsSeen];
+  if (TKFeedListByClass.count) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *cls in [TKFeedListByClass.allKeys
+             sortedArrayUsingSelector:@selector(compare:)])
+      [parts addObject:[NSString stringWithFormat:@"%@ x%ld", cls,
+          (long)TKFeedListByClass[cls].integerValue]];
+    [out appendFormat:@"Feed lists by class: %@\n",
+        [parts componentsJoinedByString:@", "]];
+  }
+  [out appendFormat:@"Auto-scroll advances: %ld, last method: %@\n",
+      (long)TKAutoAdvanceCount, TKAutoAdvanceMethod ?: @"none yet"];
   [out appendFormat:@"Video player seen: %@\n",
       TKPlayerSeen ? @"yes" : @"not yet"];
   [out appendFormat:@"Feature apply runs: %ld\n", (long)TKApplyCount];
   [out appendFormat:@"Tab bar found: %@\n",
       TKTabController ? @"yes" : @"not yet"];
-  [out appendFormat:@"Shop tab: %@\n",
+  [out appendFormat:@"Shop: %@\n",
       !TKOn(@"feed.hideShop") ? @"Hide Shop is off"
-      : TKRemovedShopVC ? @"removed by Tokify"
-                        : @"still there (skipped or not found)"];
+      : TKShopReason ?: @"not checked yet (open the feed)"];
   [out appendFormat:@"Progress bar: %@\n",
       !TKOn(@"features.progressBar") ? @"off"
       : TKPlayerSeen ? @"on, player seen"
@@ -5224,6 +5405,7 @@ NSString *TKFeaturesDiagnostics(void) {
 @end
 @implementation NSObject (TKModelLearn)
 - (id)tk_initWithDictionary:(id)dict error:(id *)error {
+  TKModelsSeen++;
   id model = [self tk_initWithDictionary:dict error:error];
   // Learn only (counts/dates/bookmarks); never drop or alter models
   // here — filtering stays in the feed-list hook.
@@ -5304,8 +5486,24 @@ void TKFeaturesInstall(void) {
         Class *classes = objc_copyClassList(&classCount);
         NSInteger hooked = 0;
         NSMutableArray *hookedClasses = [NSMutableArray array];
-        for (unsigned int i = 0; i < classCount && hooked < 12; i++) {
-          Class cls = classes[i];
+        // Beta 21: cap was 12 in arbitrary runtime order and the 12
+        // hooked were response models that never receive the feed
+        // list (0 lists seen). Two passes: feed-data-controller-like
+        // names first, then the rest, cap 24.
+        NSMutableArray<Class> *ordered = [NSMutableArray array];
+        for (int pass = 0; pass < 2; pass++)
+          for (unsigned int i = 0; i < classCount; i++) {
+            NSString *n = NSStringFromClass(classes[i]);
+            BOOL priority = [n containsString:@"FeedData"] ||
+                [n containsString:@"DataController"] ||
+                [n containsString:@"AwemeList"] ||
+                [n containsString:@"FeedList"];
+            if ((pass == 0) == priority)
+              [ordered addObject:(id)classes[i]];
+          }
+        for (Class clsObj in ordered) {
+          if (hooked >= 24) break;
+          Class cls = clsObj;
           NSString *name = NSStringFromClass(cls);
           if (![name containsString:@"Feed"] &&
               ![name containsString:@"Aweme"] &&
